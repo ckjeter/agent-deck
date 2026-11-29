@@ -238,6 +238,13 @@ type InstanceData struct {
 	// HermesDetectedAt is when the binding was recorded (tool_data
 	// hermes_detected_at); restart compares it with the hook record.
 	HermesDetectedAt time.Time `json:"-"`
+
+	// DevinSessionID mirrors Instance.DevinSessionID, stored in the tool_data
+	// extras zone (devin_session_persist.go).
+	DevinSessionID string `json:"devin_session_id,omitempty"`
+	// DevinDetectedAt is when the binding was recorded (tool_data
+	// devin_detected_at).
+	DevinDetectedAt time.Time `json:"-"`
 }
 
 // GroupData represents serializable group data
@@ -1249,6 +1256,10 @@ func instanceToRow(inst *Instance) (*statedb.InstanceRow, error) {
 	// can only ever be "restarted" into dsh's usage error.
 	toolData = WriteDeepSeekTaskToToolData(toolData, inst.DeepSeekTask)
 	toolData = WriteHermesSessionIDToToolData(toolData, inst.HermesSessionID)
+	// Devin's captured conversation id rides the same extras zone; a save that
+	// never observed the binding omits the key and MergeToolDataExtras keeps it.
+	toolData = WriteDevinSessionIDToToolData(toolData, inst.DevinSessionID)
+	toolData = WriteDevinDetectedAtToToolData(toolData, inst.DevinDetectedAt)
 	toolData = WriteCrossHarnessLineageToToolData(toolData, inst.SupersededBy, inst.Supersedes)
 
 	return &statedb.InstanceRow{
@@ -1439,6 +1450,8 @@ func (s *Storage) LoadLite() ([]*InstanceData, []*GroupData, error) {
 			DeepSeekTask:              ReadDeepSeekTaskFromToolData(r.ToolData),
 			HermesSessionID:           ReadHermesSessionIDFromToolData(r.ToolData),
 			HermesDetectedAt:          ReadHermesDetectedAtFromToolData(r.ToolData),
+			DevinSessionID:            ReadDevinSessionIDFromToolData(r.ToolData),
+			DevinDetectedAt:           ReadDevinDetectedAtFromToolData(r.ToolData),
 			SupersededBy:              ReadCrossHarnessSupersededByFromToolData(r.ToolData),
 			Supersedes:                ReadCrossHarnessSupersedesFromToolData(r.ToolData),
 		}
@@ -1590,6 +1603,8 @@ func (s *Storage) LoadWithGroupsSnapshot() ([]*Instance, []*GroupData, *statedb.
 			DeepSeekTask:              ReadDeepSeekTaskFromToolData(r.ToolData),
 			HermesSessionID:           ReadHermesSessionIDFromToolData(r.ToolData),
 			HermesDetectedAt:          ReadHermesDetectedAtFromToolData(r.ToolData),
+			DevinSessionID:            ReadDevinSessionIDFromToolData(r.ToolData),
+			DevinDetectedAt:           ReadDevinDetectedAtFromToolData(r.ToolData),
 			SupersededBy:              ReadCrossHarnessSupersededByFromToolData(r.ToolData),
 			Supersedes:                ReadCrossHarnessSupersedesFromToolData(r.ToolData),
 		}
@@ -1916,6 +1931,8 @@ func (s *Storage) convertToInstances(data *StorageData) ([]*Instance, []*GroupDa
 			DeepSeekTask:                 instData.DeepSeekTask,
 			HermesSessionID:              instData.HermesSessionID,
 			hermesBoundAt:                instData.HermesDetectedAt,
+			DevinSessionID:               instData.DevinSessionID,
+			DevinDetectedAt:              instData.DevinDetectedAt,
 			SubcommandPassthrough:        instData.SubcommandPassthrough,
 			TrackCommandExit:             instData.TrackCommandExit,
 			PiSocketExported:             instData.PiSocketExported,
