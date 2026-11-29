@@ -30,8 +30,8 @@ type statusPaneCorpusEntry struct {
 // statusCorpusDetectorTools is every tool with built-in pane patterns
 // (DefaultRawPatterns). Each one's detector is run over every corpus frame.
 var statusCorpusDetectorTools = []string{
-	"claude", "codewhale", "codex", "copilot", "cursor", "deepseek", "gemini",
-	"muse", "omp", "opencode", "openclaw", "pi", "shell",
+	"claude", "codewhale", "codex", "copilot", "cursor", "deepseek", "devin",
+	"gemini", "muse", "omp", "opencode", "openclaw", "pi", "shell",
 }
 
 // statusCorpusForeignRunning lists the detectors that do read some other
