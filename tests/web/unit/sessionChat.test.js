@@ -2,6 +2,7 @@ import { h, options, render } from 'preact'
 import { fireEvent, screen } from '@testing-library/preact'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SessionChat } from '../../../internal/web/static/app/SessionChat.js'
+import { mutationsEnabledSignal } from '../../../internal/web/static/app/state.js'
 
 const user = id => ({ id, kind: 'user', body: id })
 const page = (ids, extra = {}) => ({
@@ -16,6 +17,8 @@ let root
 const mount = node => render(node, root)
 const originalRAF = options.requestAnimationFrame
 beforeEach(() => {
+  // These cover the read path. The composer and its send-status reads are in sessionChatSend.test.js.
+  mutationsEnabledSignal.value = false
   root = document.body.appendChild(document.createElement('div'))
   options.requestAnimationFrame = callback => setTimeout(callback, 0)
   vi.useFakeTimers()
