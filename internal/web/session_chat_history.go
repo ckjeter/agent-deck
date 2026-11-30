@@ -181,6 +181,22 @@ func (s *Server) handleChatHistory(w http.ResponseWriter, r *http.Request, inst 
 		}
 		src = query.RowsSource{Harness: "pi", Path: path}
 		version = fileVersion
+	case inst.Tool == "devin":
+		path, sid, chainVersion, err := session.DevinChatTranscript(inst)
+		if err == nil && chainVersion == "" {
+			// The store or the session row cannot be read: the latest-response
+			// fallback answers instead of a failed history read.
+			err = errors.New("devin session store unreadable")
+		}
+		if err != nil {
+			if r.URL.Query().Get("since") != "" || r.URL.Query().Get("before") != "" {
+				writeAPIError(w, http.StatusConflict, ErrCodeBadRequest, "conversation changed; reload history")
+				return true
+			}
+			return false
+		}
+		src = query.RowsSource{Harness: query.DevinHarness, Path: path, NativeID: sid}
+		version = chainVersion
 	default:
 		return false
 	}

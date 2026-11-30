@@ -1,13 +1,12 @@
 package session
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"github.com/asheshgoplani/agent-deck/internal/devinstore"
 )
 
 // Devin session discovery.
@@ -25,9 +24,11 @@ import (
 //	last_activity_at   INTEGER   -- unix seconds
 //	title              TEXT
 //
-// The store is opened read-only (mode=ro&query_only) with a short busy
-// timeout: the pane's own devin process holds the writer side and a resume
-// scan must never block it, nor write into the tool's database.
+// The store is opened through devinstore.Open: read-only (mode=ro&query_only)
+// with a short busy timeout, since the pane's own devin process holds the
+// writer side and a resume scan must never block it, nor write into the
+// tool's database. The web chat rows reader (recall/query) uses the same
+// opener.
 //
 // Two readers use it. startDevinDetection scans after spawn (bounded by the
 // instance's recorded start) to capture the id this run created, and
@@ -93,17 +94,16 @@ func ListDevinSessions() []DevinSessionInfo {
 	if dbPath == "" {
 		return nil
 	}
-	if _, err := os.Stat(dbPath); err != nil {
-		return nil
-	}
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(2000)&_pragma=query_only(1)")
+	db, err := devinstore.Open(dbPath)
 	if err != nil {
 		return nil
 	}
 	defer db.Close()
-	db.SetMaxOpenConns(1)
 
-	rows, err := db.Query(`SELECT id, working_directory, created_at, last_activity_at, title FROM sessions ORDER BY created_at DESC`)
+	// title is NULL until devin names the conversation, which is exactly
+	// when post-spawn detection runs; scanning NULL into a string would fail
+	// the whole listing.
+	rows, err := db.Query(`SELECT id, working_directory, created_at, last_activity_at, COALESCE(title, '') FROM sessions ORDER BY created_at DESC`)
 	if err != nil {
 		return nil
 	}
