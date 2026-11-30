@@ -66,6 +66,42 @@ test.describe('phone mode', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   })
 
+  test.describe('touch composer', () => {
+    test.use({ hasTouch: true })
+
+    test('uses Enter for a newline and sends by tapping the button at 375px', async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 812 })
+      await setPhoneView(page, true)
+      const posts = []
+      await page.route('**/api/sessions/sess-001/timeline?*', route => route.fulfill({
+        json: { through_cursor: 'cursor', turns: [{ id: 'a', kind: 'assistant', body: 'Phone chat reply' }] },
+      }))
+      await page.route('**/api/sessions/sess-001/send-status', route => route.fulfill({ json: { sends: [] } }))
+      await page.route('**/api/sessions/sess-001/send', route => {
+        posts.push(route.request().postDataJSON())
+        return route.fulfill({ status: 202, json: { send_id: 'send-1', state: 'queued' } })
+      })
+      await page.goto('/s/sess-001')
+      const shell = page.getByTestId('phone-shell')
+      const message = shell.getByRole('textbox', { name: 'Message' })
+      const send = shell.getByRole('button', { name: 'Send' })
+      await message.fill('From the phone')
+      await message.press('End')
+      await message.press('Enter')
+      await expect(message).toHaveValue('From the phone\n')
+      expect(posts).toHaveLength(0)
+      for (const target of [message, send]) {
+        const box = await target.boundingBox()
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await send.tap()
+      await expect(message).toHaveValue('')
+      expect(posts).toEqual([{ text: 'From the phone\n', client_id: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) }])
+    })
+  })
+
   test('opens a shell session straight in Terminal', async ({ page }) => {
     await setPhoneView(page, true)
     await page.routeWebSocket('**/ws/session/sess-004*', () => {})

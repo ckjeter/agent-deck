@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { authHeaders } from './api.js'
 import { chatRows } from './chatRows.js'
 import { renderMarkdown } from './miniMarkdown.js'
+import { mutationsEnabledSignal, readOnlySignal, sessionsSignal } from './state.js'
 
 function appendChanges(previous, data) {
   const byId = new Map(previous.map(row => [row.id, row]))
@@ -35,6 +36,14 @@ function Bubble({ row }) {
 
 const POLL_MS = 2000
 const MAX_POLL_MS = 30000
+
+const SEND_TIMEOUT_MS = 15000
+const failedChatSends = new Map()
+const sendLabels = {
+  queued: 'Queued', typing: 'Sending', typed: 'Awaiting confirmation',
+  submitted: 'Submitted', uncertain: 'Awaiting confirmation',
+  failed: 'Send failed', cancelled: 'Send cancelled',
+}
 
 export function SessionChat({ sessionId, remoteName, active }) {
   const [rows, setRows] = useState([])
@@ -167,9 +176,151 @@ export function SessionChat({ sessionId, remoteName, active }) {
     }
   }, [active, visible, path, notice])
 
-  return html`<section ref=${list} class="session-chat" aria-label="Chat history">
-    ${notice && html`<p role="status">${notice}</p>`}
-    ${!notice && waiting && !rows.length && html`<p role="status">No messages yet.</p>`}
-    ${chatRows(rows).map(row => html`<${Bubble} key=${row.id} row=${row}/>`)}
-  </section>`
+  const sshHost = sessionsSignal.value.find(session => session.id === sessionId)?.sshHost
+  const canSend = mutationsEnabledSignal.value && !readOnlySignal.value
+  return html`
+    <section ref=${list} class="session-chat" aria-label="Chat history">
+      ${notice && html`<p role="status">${notice}</p>`}
+      ${!notice && waiting && !rows.length && html`<p role="status">No messages yet.</p>`}
+      ${chatRows(rows).map(row => html`<${Bubble} key=${row.id} row=${row}/>`)}
+    </section>
+    ${!remoteName && !sshHost && html`<${ChatComposer} key=${sessionId} path=${'/api/sessions/' + encodeURIComponent(sessionId)}
+      active=${active && visible} canSend=${canSend} rows=${rows}/>`}
+  `
+}
+
+function ChatComposer({ path, active, canSend, rows }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const [warning, setWarning] = useState('')
+  const [sending, setSending] = useState(false)
+  const [sends, setSends] = useState(() => failedChatSends.get(path) || [])
+  const [refresh, setRefresh] = useState(0)
+  const pending = useRef(null)
+  const attempt = useRef(null)
+
+  useEffect(() => () => {
+    const request = pending.current
+    pending.current = null
+    if (request) {
+      clearTimeout(request.timeout)
+      request.controller.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!active) return
+    const controller = new AbortController()
+    let unfinished = sends.some(send => !send.final)
+    let timer
+
+    async function poll() {
+      if (controller.signal.aborted || document.visibilityState !== 'visible') return
+      try {
+        const res = await fetch(path + '/send-status', {
+          headers: authHeaders(), signal: controller.signal, cache: 'no-store',
+        })
+        if ([401, 403, 404, 501].includes(res.status)) {
+          unfinished = false
+        } else if (res.ok) {
+          const data = await res.json()
+          if (controller.signal.aborted) return
+          const failed = new Map((failedChatSends.get(path) || []).map(send => [send.send_id, send]))
+          for (const send of data.sends) {
+            if (send.final && send.state !== 'landed') failed.set(send.send_id, send)
+          }
+          if (failed.size) failedChatSends.set(path, [...failed.values()])
+          const pendingSends = data.sends.filter(send => !send.final)
+          unfinished = pendingSends.length > 0
+          setSends([...failed.values(), ...pendingSends].sort((a, b) => a.send_id.localeCompare(b.send_id)))
+        }
+      } catch {
+        // A transient read failure keeps the last known state.
+      } finally {
+        if (!controller.signal.aborted && unfinished) timer = setTimeout(poll, POLL_MS)
+      }
+    }
+
+    void poll()
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [active, path, refresh])
+
+  async function send() {
+    if (!active || !canSend || !text.trim() || pending.current) return
+    if (new TextEncoder().encode(text).length > 64 * 1024) {
+      setError('Message must be at most 64 KiB.')
+      return
+    }
+    if (attempt.current?.text !== text) {
+      const bytes = crypto.getRandomValues(new Uint8Array(16))
+      const client_id = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+      attempt.current = { text, client_id }
+    }
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS)
+    const request = { controller, timeout }
+    pending.current = request
+    setSending(true)
+    setError('')
+    setWarning('')
+    try {
+      const res = await fetch(path + '/send', {
+        method: 'POST', headers: authHeaders(), signal: controller.signal,
+        body: JSON.stringify(attempt.current),
+      })
+      const data = await res.json().catch(() => null)
+      if (pending.current !== request) return
+      if (res.status !== 202) {
+        throw new Error(data?.error?.message || 'Could not queue the message.')
+      }
+      setText('')
+      attempt.current = null
+      setWarning(data?.warning || '')
+      if (data?.send_id) {
+        setSends(previous => previous.some(send => send.send_id === data.send_id) ? previous : [
+          ...previous, { ...data, message: text, final: data.state === 'landed' },
+        ])
+      }
+      setRefresh(previous => previous + 1)
+    } catch (err) {
+      if (pending.current === request) {
+        setError(controller.signal.aborted ? 'Send request timed out.' : err.message || 'Could not queue the message.')
+      }
+    } finally {
+      clearTimeout(timeout)
+      if (pending.current === request) {
+        pending.current = null
+        setSending(false)
+      }
+    }
+  }
+
+  function onKeyDown(event) {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || matchMedia('(any-pointer: coarse)').matches) return
+    event.preventDefault()
+    if (!event.repeat) void send()
+  }
+
+  const visibleSends = sends.filter(send => send.state !== 'landed' &&
+    (!send.landed_row_id || !rows.some(row => row.id === send.landed_row_id)))
+  return html`<div class="chat-composer" hidden=${!active}>
+    <link rel="stylesheet" href="/static/app/session-chat.css"/>
+    ${visibleSends.length > 0 && html`<ul class="chat-send-list" aria-label="Send status">
+      ${visibleSends.map(send => html`<li key=${send.send_id} data-final=${String(!!send.final)}>
+        <strong>${send.final && !['failed', 'cancelled'].includes(send.state) ? 'Delivery unconfirmed' : sendLabels[send.state] || 'Queued'}</strong>
+        ${send.reason && html`<p>${send.reason}</p>`}
+        <p class="chat-send-message">${send.message}</p>
+      </li>`)}
+    </ul>`}
+    ${warning && html`<p class="chat-send-warning" role="status">${warning}</p>`}
+    ${error && html`<p class="chat-send-error" role="alert">${error}</p>`}
+    ${canSend && html`<form onSubmit=${event => { event.preventDefault(); void send() }}>
+      <textarea aria-label="Message" placeholder="Message" rows="2" value=${text} readOnly=${sending}
+        onInput=${event => setText(event.currentTarget.value)} onKeyDown=${onKeyDown}></textarea>
+      <button type="submit" disabled=${sending || !text.trim()}>Send</button>
+    </form>`}
+  </div>`
 }

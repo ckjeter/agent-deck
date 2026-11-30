@@ -29,6 +29,9 @@ self.addEventListener("activate", (event) => {
             .map((key) => caches.delete(key)),
         ),
       )
+      // Drop the previous lazy Chat module without replacing the precached shell.
+      .then(() => caches.open(SHELL_CACHE))
+      .then((cache) => cache.delete("/static/app/SessionChat.js"))
       .then(() => self.clients.claim()),
   )
 })
