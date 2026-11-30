@@ -7,19 +7,26 @@ const user = id => ({ id, kind: 'user', body: id })
 const page = (ids, extra = {}) => ({
   turns: ids.map(user), through_cursor: 'end', before_cursor: 'start', ...extra,
 })
-const reply = (data, status = 200) => fetch.mockResolvedValueOnce({ ok: status === 200, status, json: async () => data })
+const reply = (data, status = 200) => timeline.mockResolvedValueOnce({ ok: status === 200, status, json: async () => data })
 const view = (id = 'one', active = true, remoteName) => h(SessionChat, { key: id, sessionId: id, active, remoteName })
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
-const urls = () => fetch.mock.calls.map(([url]) => url)
+const urls = () => timeline.mock.calls.map(([url]) => url)
 
 let root
+let timeline
 const mount = node => render(node, root)
 const originalRAF = options.requestAnimationFrame
 beforeEach(() => {
   root = document.body.appendChild(document.createElement('div'))
   options.requestAnimationFrame = callback => setTimeout(callback, 0)
   vi.useFakeTimers()
-  vi.stubGlobal('fetch', vi.fn())
+  timeline = vi.fn()
+  vi.stubGlobal('fetch', vi.fn((url, options) => {
+    if (String(url).endsWith('/send-status')) {
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ sends: [] }) })
+    }
+    return timeline(url, options)
+  }))
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
 })
 afterEach(() => {
@@ -57,16 +64,16 @@ it('pauses when hidden or inactive and releases requests on unmount', async () =
   visibility.mockReturnValue('visible')
   fireEvent(document, new Event('visibilitychange'))
   await tick(6000)
-  expect(fetch).toHaveBeenCalledTimes(1)
-  fetch.mockImplementation(() => new Promise(() => {}))
+  expect(timeline).toHaveBeenCalledTimes(1)
+  timeline.mockImplementation(() => new Promise(() => {}))
   mount(view())
   await tick(6000)
-  expect(fetch).toHaveBeenCalledTimes(2)
-  const signal = fetch.mock.calls[1][1].signal
+  expect(timeline).toHaveBeenCalledTimes(2)
+  const signal = timeline.mock.calls[1][1].signal
   mount(null)
   expect(signal.aborted).toBe(true)
   await tick(6000)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(timeline).toHaveBeenCalledTimes(2)
 })
 
 it('prepends history, preserves the scroll offset and keeps the forward cursor', async () => {
@@ -107,7 +114,7 @@ it.each([[503, 'RECALL_DISABLED', /\[recall\] enabled/i], [501, 'NOT_IMPLEMENTED
     mount(view())
     await tick(4000)
     expect(screen.getByText(notice)).toBeVisible()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(timeline).toHaveBeenCalledTimes(1)
   })
 
 it('retries a transient remote failure without losing the transcript', async () => {
@@ -125,7 +132,7 @@ it('retries a transient remote failure without losing the transcript', async () 
 
 it('switches sessions without applying a late reply from the old one', async () => {
   let finish
-  fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  timeline.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   mount(view())
   await tick()
   reply(page(['second']))
@@ -167,32 +174,32 @@ it('backs off failed polls up to 30 s and resets after a good read', async () =>
   reply(page(['first']))
   mount(view())
   await tick()
-  fetch.mockRejectedValue(new Error('offline'))
+  timeline.mockRejectedValue(new Error('offline'))
   await tick(2000)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(timeline).toHaveBeenCalledTimes(2)
   await tick(3999)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(timeline).toHaveBeenCalledTimes(2)
   await tick(1)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(timeline).toHaveBeenCalledTimes(3)
   await tick(8000 + 16000 + 30000)
-  expect(fetch).toHaveBeenCalledTimes(6)
+  expect(timeline).toHaveBeenCalledTimes(6)
   await tick(29999)
-  expect(fetch).toHaveBeenCalledTimes(6)
-  fetch.mockReset()
+  expect(timeline).toHaveBeenCalledTimes(6)
+  timeline.mockReset()
   reply({ error: { code: 'INTERNAL_ERROR' } }, 500)
   reply(page([]))
   await tick(1)
-  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(timeline).toHaveBeenCalledTimes(1)
   await tick(30000)
-  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(timeline).toHaveBeenCalledTimes(2)
   reply(page([]))
   await tick(2000)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(timeline).toHaveBeenCalledTimes(3)
 })
 
 it('stops polling with a notice on 401 or 403', async () => {
   for (const status of [401, 403]) {
-    fetch.mockReset()
+    timeline.mockReset()
     reply({ error: { code: 'UNAUTHORIZED' } }, status)
     mount(view('s' + status))
     await tick()
@@ -200,7 +207,7 @@ it('stops polling with a notice on 401 or 403', async () => {
     await tick(60000)
     fireEvent.scroll(screen.getByRole('region', { name: 'Chat history' }))
     await tick(60000)
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(timeline).toHaveBeenCalledTimes(1)
   }
 })
 
@@ -253,10 +260,10 @@ it('keeps the poll backoff unchanged by a failed page of older rows', async () =
   await tick()
   reply({ error: { code: 'INTERNAL_ERROR' } }, 500)
   await tick(2000)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(timeline).toHaveBeenCalledTimes(3)
   reply(page(['newest']))
   await tick(4000)
-  expect(fetch).toHaveBeenCalledTimes(4)
+  expect(timeline).toHaveBeenCalledTimes(4)
   expect(screen.getByText('newest')).toBeVisible()
 })
 
@@ -267,7 +274,7 @@ it('waits for a new session transcript at the regular pace', async () => {
   expect(screen.getByRole('status').textContent).toBe('No messages yet.')
   await tick(2000)
   await tick(2000)
-  expect(fetch).toHaveBeenCalledTimes(3)
+  expect(timeline).toHaveBeenCalledTimes(3)
   expect(urls().every(url => url.includes('?tail=60'))).toBe(true)
   reply(page(['hello']))
   await tick(2000)

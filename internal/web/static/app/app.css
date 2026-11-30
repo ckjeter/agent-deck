@@ -1555,6 +1555,7 @@ body[data-rail="hidden"] .rightrail { display: none; }
 }
 .session-view-toggle button[aria-pressed="true"] { color: var(--text-hi); border-color: var(--accent); }
 .session-terminal:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.session-chat-shell { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .session-chat {
   flex: 1; min-height: 0; overflow: auto; overflow-anchor: none;
   padding: 0 8px; overflow-wrap: anywhere;
@@ -1568,6 +1569,25 @@ body[data-rail="hidden"] .rightrail { display: none; }
 div.chat-tool, .chat-tool summary, .chat-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-note { color: var(--muted); }
 .session-chat pre { overflow-x: auto; }
+.chat-send-status { margin: 4px 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.chat-send.failed .chat-send-status, .chat-send.cancelled .chat-send-status { color: var(--status-error); }
+.session-chat-composer {
+  flex-shrink: 0; min-width: 0; padding: 8px 8px env(safe-area-inset-bottom);
+  border-top: 1px solid var(--border); background: var(--panel);
+}
+.session-chat-composer textarea {
+  display: block; box-sizing: border-box; width: 100%; max-width: 100%; min-height: 72px; max-height: 30dvh;
+  resize: vertical; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--text); background: var(--bg); font: inherit; font-size: 16px;
+}
+.session-chat-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; padding-top: 8px; }
+.session-chat-actions [role="alert"] { margin-right: auto; color: var(--status-error); font-size: 13px; overflow-wrap: anywhere; }
+.session-chat-actions button {
+  flex: none; min-width: 44px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--accent);
+  border-radius: var(--radius); color: var(--bg); background: var(--accent); font: inherit; cursor: pointer;
+}
+.session-chat-actions button:disabled { opacity: .5; cursor: default; }
+.phone-chat .session-chat-composer { padding: 4px 0 0; }
 
 /* Narrow phones (<=380px, e.g. 360px): with the version under the brand, drop
    the small logo so the right-side buttons still fit. */
