@@ -145,6 +145,17 @@ func (s *Server) handleSessionByAction(w http.ResponseWriter, r *http.Request) {
 		action = parts[1]
 	}
 
+	// Chat send: POST /api/sessions/{id}/send queues a message on the send
+	// queue, GET /api/sessions/{id}/send-status lists the session's sends.
+	if action == "send" {
+		s.handleSessionSend(w, r, sessionID)
+		return
+	}
+	if action == "send-status" {
+		s.handleSessionSendStatus(w, r, sessionID)
+		return
+	}
+
 	// Skills sub-routes: /api/sessions/{id}/skills            (GET)
 	//                    /api/sessions/{id}/skills/{name}     (POST/DELETE)
 	if action == "skills" || strings.HasPrefix(action, "skills/") {

@@ -97,6 +97,13 @@ type Server struct {
 	mutationLimiter     *rate.Limiter
 	systemStats         *systemStatsCache
 
+	// startSendWorker starts a session's send-queue worker for the chat send
+	// route; nil means sendqueue.SpawnWorker. sendTargetRunning reports
+	// whether the session's pane exists; nil means Instance.Exists. Tests
+	// replace both so they never spawn a worker or need tmux.
+	startSendWorker   func(profile, sessionID string) error
+	sendTargetRunning func(inst *session.Instance) bool
+
 	// hookStatusLoader returns the latest hook payload for every instance
 	// whose hook file is present on disk. Defaults to defaultLoadHookStatuses
 	// (which reads ~/.agent-deck/hooks/) but is injectable for tests.
