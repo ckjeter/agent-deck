@@ -48,6 +48,7 @@ type sendRetryTarget interface {
 
 type sendRetryOptions struct {
 	promptGuard    *promptGuardTarget
+	noSubmitRetry  bool
 	maxRetries     int
 	checkDelay     time.Duration
 	maxFullResends int // Legacy option; full-body interrupt/resend recovery is disabled.
@@ -307,6 +308,10 @@ func sendWithRetryTarget(target sendRetryTarget, message string, skipVerify bool
 	// no turn will drain. It may press the one Enter the attribution gate
 	// withholds at the queued hint (see stalledQueueFlush).
 	var stall stalledQueueFlush
+	var retryEnter send.EnterPresser = target
+	if opts.noSubmitRetry {
+		retryEnter = nil
+	}
 	for retry := 0; retry < opts.maxRetries; retry++ {
 		if opts.promptGuard != nil && opts.promptGuard.refused {
 			return guardRefusalOutcome(target, message, opts)
@@ -340,7 +345,7 @@ func sendWithRetryTarget(target sendRetryTarget, message string, skipVerify bool
 				}
 			}
 		}
-		if stall.observe(target, paneNow, opts, time.Now()) {
+		if !opts.noSubmitRetry && stall.observe(retryEnter, paneNow, opts, time.Now()) {
 			// Give Claude a frame to take the flushed queue up.
 			continue
 		}
@@ -380,7 +385,7 @@ func sendWithRetryTarget(target sendRetryTarget, message string, skipVerify bool
 			obs.NoteComposerHeld()
 			waitingNoMarkerChecks = 0
 			activeChecks = 0
-			attrib.NudgeEnter(target, paneNow, tmux.StripANSI)
+			attrib.NudgeEnter(retryEnter, paneNow, tmux.StripANSI)
 			continue
 		}
 
@@ -425,7 +430,7 @@ func sendWithRetryTarget(target sendRetryTarget, message string, skipVerify bool
 				// retries) then every 2nd iteration. This addresses bracketed
 				// paste timing failures that are most likely early on.
 				if retry < 5 || retry%2 == 0 {
-					attrib.NudgeEnter(target, paneNow, tmux.StripANSI)
+					attrib.NudgeEnter(retryEnter, paneNow, tmux.StripANSI)
 				}
 			}
 			continue
@@ -436,7 +441,7 @@ func sendWithRetryTarget(target sendRetryTarget, message string, skipVerify bool
 		// Increased from 2 to 4 because some TUI frameworks take longer
 		// to process and reflect state.
 		if retry < 4 {
-			attrib.NudgeEnter(target, paneNow, tmux.StripANSI)
+			attrib.NudgeEnter(retryEnter, paneNow, tmux.StripANSI)
 		}
 	}
 	if opts.promptGuard != nil && opts.promptGuard.refused {
@@ -667,7 +672,7 @@ func verifyContentArrival(target sendRetryTarget, message string, opts sendRetry
 	checks := opts.verificationChecks(false)
 	// Opt-in Codex submit retry (docs/codex-submit-retry.md). Off by default;
 	// with the switch unset none of the state below is read.
-	retryCodexSubmit := opts.tool == "codex" && os.Getenv("AGENTDECK_CODEX_SUBMIT_RETRY") == "1"
+	retryCodexSubmit := !opts.noSubmitRetry && opts.tool == "codex" && os.Getenv("AGENTDECK_CODEX_SUBMIT_RETRY") == "1"
 	attrib := send.EnterAttribution{Message: message}
 	// prevUnsent: the previous capture, one checkDelay earlier, already showed
 	// this send's text unsent in the composer. codexRetried: the one retry

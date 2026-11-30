@@ -664,6 +664,30 @@ func TestSendWithRetryTarget_ReturnsErrorWhenInitialSendFails(t *testing.T) {
 	}
 }
 
+func TestSendWithRetryTarget_QueueVerificationDoesNotPressEnterAgain(t *testing.T) {
+	t.Setenv("AGENTDECK_CODEX_SUBMIT_RETRY", "1")
+	const message = "Check the current project status"
+	for _, tc := range []struct {
+		tool, pane string
+		skipVerify bool
+	}{
+		{tool: "claude", pane: "❯ " + message},
+		{tool: "codex", pane: issue2536CodexDraft(message), skipVerify: true},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			target := &mockSendRetryTarget{statuses: []string{"waiting"}, panes: []string{tc.pane}}
+			delivery, _ := sendWithRetryTarget(target, message, tc.skipVerify, sendRetryOptions{
+				tool: tc.tool, maxRetries: 3, verifyDelivery: true, noSubmitRetry: true,
+			})
+			if delivery == deliverySubmitted || target.sendKeysCalls != 1 || target.sendEnterCalls != 0 ||
+				target.sendCtrlCCalls != 0 || target.sendChunkedCalls != 0 || target.paneIdx.Load() < 3 {
+				t.Fatalf("delivery=%s, submits=%d, extra Enters=%d, clears=%d, extra writes=%d, captures=%d",
+					delivery, target.sendKeysCalls, target.sendEnterCalls, target.sendCtrlCCalls, target.sendChunkedCalls, target.paneIdx.Load())
+			}
+		})
+	}
+}
+
 // TestSendWithRetryTarget_AggressiveEarlyEnterNudge guards the
 // retry-cadence state machine (5 early + every-2nd thereafter) AND the
 // post-#876 silent-drop contract. Status stays "waiting" with empty pane

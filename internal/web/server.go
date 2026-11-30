@@ -95,6 +95,7 @@ type Server struct {
 	remoteTimelineMu    sync.Mutex
 	remoteTimelineSlots map[string]chan struct{}
 	mutationLimiter     *rate.Limiter
+	startChatWorker     func(profile, sessionID string) error
 	systemStats         *systemStatsCache
 
 	// hookStatusLoader returns the latest hook payload for every instance

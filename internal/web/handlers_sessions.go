@@ -167,6 +167,15 @@ func (s *Server) handleSessionByAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if action == "send" {
+		s.handleSessionSend(w, r, sessionID)
+		return
+	}
+	if action == "send-status" {
+		s.handleSessionSendStatus(w, r, sessionID)
+		return
+	}
+
 	// Timeline sub-route: GET /api/sessions/{id}/timeline, the HTTP form
 	// of `agent-deck recall timeline <id> --json`.
 	if action == "timeline" {

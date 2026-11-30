@@ -655,6 +655,10 @@ func handleSessionSend(profile string, args []string) {
 		}
 		ledgerReq = session.SpoolCommsSend(ledgerSender, inst.ID, message, ledgerSendVia(inst), "")
 	}
+	sendMeta := sendJournalMetaFor(profile, storage, *queueWorker, message)
+	// Web sends allow one submit. Guarded children without a readable queue
+	// record also verify without pressing again.
+	tun.retry.noSubmitRetry = *queueWorker && (sendMeta.sender == "web" || (*requireInputPrompt && sendMeta.sendID == ""))
 	sendRes, sendErr := performSend(inst, tmuxSess, message, *noWait || busyAcceptsInput, tun, sendTransportValue, *wait, hookStatus, nil, nil)
 	if ledgerReq != "" {
 		session.SpoolCommsDelivery(ledgerSender, inst.ID, ledgerReq, ledgerDeliveryState(sendRes.delivery, sendErr), sendRes.transport, ledgerDeliveryReason(sendErr), false)
@@ -662,7 +666,7 @@ func handleSessionSend(profile string, args []string) {
 	// Computed now (accurate ack_ms), journaled after the verdict at every
 	// exit path below — never before it, per the same rule applied to
 	// handleSessionStop/handleSessionRestart.
-	sendDetail := sendEventDetail(sendRes, sendErr, sentAt, sendJournalMetaFor(profile, storage, *queueWorker, message))
+	sendDetail := sendEventDetail(sendRes, sendErr, sentAt, sendMeta)
 	if acceptanceGuard != nil {
 		if markerErr := acceptanceGuard.RecordTransportOutcome(sendRes.delivery, sendRes.untyped, time.Now()); markerErr != nil {
 			acceptanceGuard.Release()
