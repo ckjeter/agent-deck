@@ -83,11 +83,12 @@ type Server struct {
 	timelineSlotsMu sync.Mutex
 	timelineSlots   []*timelineSlot
 
-	costStore   *costs.Store
-	mutator     SessionMutator
-	skills      SkillsService
-	mcpMgr      MCPManager
-	remoteFleet RemoteFleetLoader
+	costStore       *costs.Store
+	startChatWorker func(profile, sessionID string) error
+	mutator         SessionMutator
+	skills          SkillsService
+	mcpMgr          MCPManager
+	remoteFleet     RemoteFleetLoader
 	// remoteTimelineRunner opens a remote's runner for the remote timeline
 	// route; nil means the configured SSH runner. Tests inject a fake.
 	remoteTimelineRunner func(name string) (remoteTimelineRunner, error)

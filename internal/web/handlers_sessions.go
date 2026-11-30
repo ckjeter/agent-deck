@@ -179,6 +179,14 @@ func (s *Server) handleSessionByAction(w http.ResponseWriter, r *http.Request) {
 		s.handleSessionTimelineStream(w, r, sessionID)
 		return
 	}
+	if action == "send" {
+		s.handleSessionSend(w, r, sessionID)
+		return
+	}
+	if action == "send-status" {
+		s.handleSessionSendStatus(w, r, sessionID)
+		return
+	}
 
 	// Worktree sub-route: POST /api/sessions/{id}/worktree/finish
 	// (issue #1126 — closes the "Finish worktree" MISSING row in
