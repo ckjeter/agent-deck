@@ -52,6 +52,29 @@ func TestParseClaudeLatestUserPromptSkipsInjectedText(t *testing.T) {
 	}
 }
 
+func TestParseClaudeLatestUserPromptSkipsAgentDeckAndHookText(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content any
+	}{
+		{"stop hook feedback", "Stop hook feedback:\nrun the tests"},
+		{"inbox wake", "[INBOX] A child just committed a completion to your inbox"},
+		{"pasted inbox wake", "<pasted_content id=\"a1\">\n[INBOX] digest · 2 progress note(s)\n</pasted_content id=\"a1\">"},
+		{"skill loading text", []map[string]any{{"type": "text", "text": "Base directory for this skill: /home/u/.claude/skills/x\n\n# Skill"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := claudeUserLine(t, nil, "real prompt") + claudeUserLine(t, nil, tc.content)
+			got, err := parseClaudeLatestUserPrompt([]byte(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != "real prompt" {
+				t.Fatalf("got %q, want %q", got, "real prompt")
+			}
+		})
+	}
+}
+
 func TestParseClaudeLatestUserPromptReadsPastAHugeLine(t *testing.T) {
 	data := claudeUserLine(t, nil, "old") + claudeToolOutputLine(t, 2*1024*1024) + claudeUserLine(t, nil, "new")
 	got, _ := parseClaudeLatestUserPrompt([]byte(data))
