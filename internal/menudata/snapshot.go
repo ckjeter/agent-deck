@@ -101,6 +101,10 @@ type MenuSession struct {
 	TmuxSocketName string    `json:"tmuxSocketName,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	LastAccessedAt time.Time `json:"lastAccessedAt,omitempty"`
+	// LastActivityAt is Instance.DisplayLastActivityTime: real activity,
+	// falling back to the last access and then to creation. The phone
+	// list's Recent view sorts on it.
+	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
 	ArchivedAt     time.Time `json:"archivedAt,omitempty"`
 
 	// Fields below mirror *session.Instance state visible in the TUI
@@ -237,6 +241,7 @@ func ToMenuSession(inst *session.Instance) *MenuSession {
 		TmuxSocketName:     inst.TmuxSocketName,
 		CreatedAt:          inst.CreatedAt,
 		LastAccessedAt:     inst.GetLastAccessedAtThreadSafe(),
+		LastActivityAt:     inst.DisplayLastActivityTime(),
 		ArchivedAt:         inst.ArchivedAtThreadSafe(),
 		IsConductor:        inst.IsConductor,
 		ConductorName:      inst.ResolveConductorNameThreadSafe(),

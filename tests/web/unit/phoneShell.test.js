@@ -30,6 +30,7 @@ const filterState = async name => {
 let container
 beforeEach(() => {
   localStorage.clear()
+  localStorage.setItem('agentdeck.phone.listMode', 'groups')
   container = document.createElement('div'); document.body.appendChild(container)
   phoneViewportSignal.value = true; phoneDesktopSignal.value = false
   selectedIdSignal.value = null; selectedGroupSignal.value = null
@@ -389,4 +390,24 @@ it('keeps New session disabled when mutations are off', async () => {
   render(html`<${PhoneShell}/>`, container)
   await waitFor(() => expect(settingsSignal.value).not.toBeNull())
   expect(screen.getByRole('button', { name: 'New session', exact: true })).toBeDisabled()
+})
+
+it('lists every session newest first in the Recent view and remembers the choice', async () => {
+  localStorage.setItem('agentdeck.phone.listMode', 'recent')
+  const now = Date.now()
+  sessionsSignal.value = [group('Work'), member('Old session', 'Work'), group('Personal'), member('New session', 'Personal', 'running')]
+  sessionsSignal.value[1].session.lastActivityAt = new Date(now - 3 * 86400000).toISOString()
+  sessionsSignal.value[3].session.lastActivityAt = new Date(now - 5 * 60000).toISOString()
+  render(html`<${PhoneShell}/>`, container)
+  const rows = () => [...container.querySelectorAll('.phone-recent-row')].map(row => row.dataset.sessionId)
+  await waitFor(() => expect(rows()).toEqual(['New session', 'Old session']))
+  expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument()
+  expect(screen.getByText('5m')).toBeInTheDocument()
+  expect(container.querySelector('[data-group-path]')).toBeNull()
+  fireEvent.input(await openSearch(), { target: { value: 'Old' } })
+  await waitFor(() => expect(rows()).toEqual(['Old session']))
+  fireEvent.click(screen.getByRole('button', { name: 'Groups', exact: true }))
+  expect(localStorage.getItem('agentdeck.phone.listMode')).toBe('groups')
+  await waitFor(() => expect(container.querySelector('[data-group-path="Work"]')).not.toBeNull())
+  expect(container.querySelector('.phone-recent-row')).toBeNull()
 })
