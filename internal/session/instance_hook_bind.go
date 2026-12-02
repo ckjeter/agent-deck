@@ -76,6 +76,23 @@ func (i *Instance) UpdateClaudeSession(excludeIDs map[string]bool) {
 	}
 }
 
+// refreshClaudeLatestPromptLocked updates LatestPrompt from the bound
+// transcript, at most every 2 seconds. Callers hold i.mu.
+func (i *Instance) refreshClaudeLatestPromptLocked() {
+	if !IsClaudeCompatible(i.Tool) || i.ClaudeSessionID == "" {
+		return
+	}
+	if !i.lastPromptRefresh.IsZero() && time.Since(i.lastPromptRefresh) < 2*time.Second {
+		return
+	}
+	i.lastPromptRefresh = time.Now()
+	if jsonlPath := i.GetJSONLPath(); jsonlPath != "" {
+		if prompt := i.readJSONLTail(jsonlPath); prompt != "" {
+			i.LatestPrompt = prompt
+		}
+	}
+}
+
 // syncClaudeSessionFromDisk is a legacy shim kept for compatibility.
 // Disk scan is intentionally NOT authoritative for session identity.
 // Session ID binding must come from tmux env and/or hook session anchor.
