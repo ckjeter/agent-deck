@@ -2,10 +2,12 @@ package session
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func claudeUserLine(t *testing.T, extra map[string]any, content any) string {
@@ -90,9 +92,15 @@ func TestReadJSONLTailFindsPromptBehindLargeToolOutput(t *testing.T) {
 	}
 }
 
-// The hook fast path in updateStatus returns before the metadata sync, so it
-// calls refreshClaudeLatestPromptLocked to keep the list preview current.
-func TestRefreshClaudeLatestPromptReadsTheBoundTranscript(t *testing.T) {
+// The hook fast path in updateStatus returns before the metadata sync at its
+// end. A fresh hook must still bring the latest prompt up to date. The tool
+// output is small, so the old 32KB tail read would find the prompt if it ran:
+// this test fails only when the fast path skips the transcript.
+func TestUpdateStatusHookFastPathRefreshesLatestPrompt(t *testing.T) {
+	skipIfNoTmuxBinary(t)
+	base, cleanup := runParitySetup(t, "latest-prompt", "claude")
+	defer cleanup()
+
 	config := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
 	id := "11111111-2222-3333-4444-555555555555"
@@ -100,17 +108,27 @@ func TestRefreshClaudeLatestPromptReadsTheBoundTranscript(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, id+".jsonl")
-	if err := os.WriteFile(path, []byte(claudeUserLine(t, nil, "typed just now")+claudeToolOutputLine(t, 64*1024)), 0o600); err != nil {
+	transcript := claudeUserLine(t, nil, "stored long ago") + claudeUserLine(t, nil, "typed just now") + claudeToolOutputLine(t, 10)
+	if err := os.WriteFile(filepath.Join(dir, id+".jsonl"), []byte(transcript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	inst := &Instance{ID: "refresh", Tool: "claude", ProjectPath: "/tmp/repo", ClaudeSessionID: id, LatestPrompt: "stored long ago"}
-	if got := inst.GetJSONLPath(); got != path {
-		t.Fatalf("GetJSONLPath = %q, want %q", got, path)
+	if err := os.MkdirAll(GetHooksDir(), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	inst.mu.Lock()
-	inst.refreshClaudeLatestPromptLocked()
-	inst.mu.Unlock()
+	hook := fmt.Sprintf(`{"status":"running","session_id":%q,"event":"UserPromptSubmit","ts":%d}`, id, time.Now().Add(-5*time.Second).Unix())
+	if err := os.WriteFile(filepath.Join(GetHooksDir(), base.ID+".json"), []byte(hook), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	inst := reloadInstanceForParityTestWithPrev(base, "idle")
+	inst.ClaudeSessionID = id
+	inst.LatestPrompt = "stored long ago"
+	if err := inst.UpdateStatus(); err != nil {
+		t.Fatalf("UpdateStatus: %v", err)
+	}
+	if inst.GetStatusThreadSafe() != StatusRunning || inst.hookStatus != "running" {
+		t.Fatalf("harness: status %q hook %q, want the running hook fast path", inst.GetStatusThreadSafe(), inst.hookStatus)
+	}
 	if inst.LatestPrompt != "typed just now" {
 		t.Fatalf("LatestPrompt = %q, want typed just now", inst.LatestPrompt)
 	}
