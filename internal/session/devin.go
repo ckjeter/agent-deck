@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 
+	"github.com/asheshgoplani/agent-deck/internal/recall/query"
 	"github.com/asheshgoplani/agent-deck/internal/statedb"
 )
 
@@ -238,6 +240,37 @@ func devinBoundFrom(lastStarted time.Time, started int64) time.Time {
 	return bound
 }
 
+// devinTranscriptSource is where a local Devin instance's conversation lives:
+// Devin's session store and the session id this instance recorded. Only the
+// recorded id is used. Discovering the newest same-directory session, as a
+// restart may, could show another instance's conversation, and in a read
+// path a wrong transcript is worse than none.
+func devinTranscriptSource(inst *Instance) (path, sessionID string, err error) {
+	switch {
+	case inst == nil || inst.Tool != "devin":
+		return "", "", fmt.Errorf("Devin transcript requires a Devin instance")
+	case !inst.TranscriptIsResolvableLocally() || inst.IsSandboxed():
+		return "", "", fmt.Errorf("the Devin session is not on this machine")
+	case strings.TrimSpace(inst.DevinSessionID) == "":
+		return "", "", fmt.Errorf("no Devin session id recorded yet")
+	}
+	if path = GetDevinSessionsDBPath(); path == "" {
+		return "", "", fmt.Errorf("cannot resolve the Devin session store")
+	}
+	return path, strings.TrimSpace(inst.DevinSessionID), nil
+}
+
+// devinRowsSource is LiveRowsSource for a Devin instance.
+func devinRowsSource(inst *Instance) (query.RowsSource, query.RowsSession, error) {
+	path, sid, err := devinTranscriptSource(inst)
+	if err != nil {
+		return query.RowsSource{}, query.RowsSession{}, fmt.Errorf("session %s has %w: %v", inst.Title, ErrNoNativeTranscript, err)
+	}
+	src := query.RowsSource{Harness: query.DevinHarness, Path: path, NativeID: sid}
+	sess := query.RowsSession{ID: inst.ID, Harness: query.DevinHarness, NativeID: sid, Path: path, Title: inst.Title, Cwd: inst.EffectiveWorkingDir()}
+	return src, sess, nil
+}
+
 // Devin writes its sessions row lazily: only when the first prompt is
 // submitted, not at spawn. A launch with --message submits it seconds after
 // the TUI becomes interactive; a plain launch waits for the user, possibly
@@ -348,6 +381,13 @@ func (i *Instance) discoverDevinSession(bound time.Time) string {
 // when the read failed: binding without that knowledge could take another
 // instance's conversation, so discovery skips that attempt. Only a missing
 // state database (no profile store, so no peers to read) is known and empty.
+//
+// Trade-off: a stopped or errored devin instance that never recorded an id
+// also counts, so it blocks the fallback in its folder until it is
+// archived, restarted and bound, or removed. That is deliberate: by time
+// alone a new row there could still be the conversation it started, and
+// waiting is safer than binding someone else's. Live local instances do not
+// use this path, they bind by lock-file owner.
 func (i *Instance) devinFallbackPeers() (taken map[string]bool, crowded, known bool) {
 	var unboundPaths []string
 	err := i.withOwningStateDB(func(db *statedb.StateDB) error {
@@ -377,56 +417,77 @@ var devinPaneProcessTree = func(i *Instance) ([]int, error) {
 	return i.collectTmuxPaneProcessTreePIDs(nil)
 }
 
-// devinProcessArgs returns the command lines of the live processes among
-// pids, read with one ps call; a dead PID is absent. A stale lock keeps a
-// dead PID, and the OS can reuse it for an unrelated process, so a lock
-// proves ownership only while a devin process holds it. Tests replace it.
-var devinProcessArgs = func(pids []int) map[int]string {
-	out := map[int]string{}
+// devinProcess is one live process as ps reports it: comm is the
+// executable's own name (ps ucomm, no path), args the full command line.
+type devinProcess struct {
+	comm, args string
+}
+
+// devinProcesses returns the live processes among pids, read with one ps
+// call; a dead PID is absent. A stale lock keeps a dead PID, and the OS can
+// reuse it for an unrelated process, so a lock proves ownership only while a
+// devin process holds it. Tests replace it.
+var devinProcesses = func(pids []int) map[int]devinProcess {
 	if len(pids) == 0 {
-		return out
+		return map[int]devinProcess{}
 	}
 	list := make([]string, len(pids))
 	for k, pid := range pids {
 		list[k] = strconv.Itoa(pid)
 	}
 	// #nosec G204 -- "ps" is a fixed binary; the only args are integer PIDs.
-	raw, err := exec.Command("ps", "-o", "pid=,args=", "-p", strings.Join(list, ",")).Output()
-	if err != nil && len(raw) == 0 {
-		return out // ps exits non-zero when none of the PIDs is alive
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		pidField, args, ok := strings.Cut(strings.TrimSpace(line), " ")
+	raw, _ := exec.Command("ps", "-o", "pid=,ucomm=,args=", "-p", strings.Join(list, ",")).Output()
+	// ps exits non-zero when some PID is not alive; the live ones are still
+	// printed, so the output is parsed either way.
+	return parseDevinProcesses(string(raw))
+}
+
+// parseDevinProcesses parses "pid ucomm args" lines. ucomm is the bare
+// executable name, so a space in it would only split a name that is not
+// "devin" anyway.
+func parseDevinProcesses(raw string) map[int]devinProcess {
+	out := map[int]devinProcess{}
+	for _, line := range strings.Split(raw, "\n") {
+		pidField, rest, ok := strings.Cut(strings.TrimSpace(line), " ")
 		if !ok {
 			continue
 		}
-		if pid, err := strconv.Atoi(pidField); err == nil {
-			out[pid] = strings.TrimSpace(args)
+		pid, err := strconv.Atoi(pidField)
+		if err != nil {
+			continue
 		}
+		comm, args, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		out[pid] = devinProcess{comm: comm, args: strings.TrimSpace(args)}
 	}
 	return out
 }
 
-// isDevinProcessArgs reports whether a process command line runs the devin
-// binary: its executable's basename is "devin".
-func isDevinProcessArgs(args string) bool {
-	fields := strings.Fields(args)
-	return len(fields) > 0 && filepath.Base(fields[0]) == "devin"
+// isDevinProcess reports whether a process runs the devin binary, by its
+// executable name. The command line's first field is not used: devin
+// installed under a path with a space, or started through a wrapper that
+// rewrites argv, still runs an executable named devin.
+func isDevinProcess(p devinProcess) bool {
+	return p.comm == "devin"
 }
 
-// isDevinInProcessAgentArgs reports whether a devin command line is an
-// in-process agent ("devin acp --process-model=in-process"), the child a
-// pane's own devin starts when it does not use the shared daemon.
-func isDevinInProcessAgentArgs(args string) bool {
-	fields := strings.Fields(args)
-	return isDevinProcessArgs(args) && len(fields) >= 2 && fields[1] == "acp" && slices.Contains(fields[2:], "--process-model=in-process")
+// isDevinInProcessAgent reports whether a devin process is an in-process
+// agent ("devin acp --process-model=in-process"), the child a pane's own
+// devin starts when it does not use the shared daemon.
+func isDevinInProcessAgent(p devinProcess) bool {
+	fields := strings.Fields(p.args)
+	return isDevinProcess(p) && slices.Contains(fields, "acp") && slices.Contains(fields, "--process-model=in-process")
 }
 
-// isDevinDaemonArgs reports whether a devin command line is the shared
-// agent daemon ("devin daemon run --for-client").
-func isDevinDaemonArgs(args string) bool {
-	fields := strings.Fields(args)
-	return isDevinProcessArgs(args) && len(fields) >= 3 && fields[1] == "daemon" && fields[2] == "run"
+// isDevinDaemon reports whether a devin process is the shared agent daemon
+// ("devin daemon run --for-client").
+func isDevinDaemon(p devinProcess) bool {
+	fields := strings.Fields(p.args)
+	for k := 0; k+1 < len(fields); k++ {
+		if fields[k] == "daemon" && fields[k+1] == "run" {
+			return isDevinProcess(p)
+		}
+	}
+	return false
 }
 
 // devinSessionLocksDir is where Devin keeps one <session-id>.lock per held
@@ -499,10 +560,10 @@ func (i *Instance) devinOwnedSession() (sessionID string, checked bool) {
 			lockPIDs = append(lockPIDs, pid)
 		}
 	}
-	args := devinProcessArgs(append(lockPIDs, pids...))
+	procs := devinProcesses(append(lockPIDs, pids...))
 	paneInProcess := false
 	for _, pid := range pids {
-		if isDevinInProcessAgentArgs(args[pid]) {
+		if isDevinInProcessAgent(procs[pid]) {
 			paneInProcess = true
 			break
 		}
@@ -510,11 +571,11 @@ func (i *Instance) devinOwnedSession() (sessionID string, checked bool) {
 	held := map[string]bool{}
 	daemonHeld := false
 	for id, pid := range lockPID {
-		a, alive := args[pid]
+		p, alive := procs[pid]
 		switch {
-		case !alive || !isDevinProcessArgs(a):
+		case !alive || !isDevinProcess(p):
 			// stale lock: dead PID, or a PID reused by another program
-		case isDevinDaemonArgs(a):
+		case isDevinDaemon(p):
 			daemonHeld = true // shared by every daemon-mode pane
 		case inPane[pid]:
 			held[id] = true
