@@ -477,6 +477,7 @@ type Instance struct {
 	LatestPrompt      string    `json:"latest_prompt,omitempty"`
 	Notes             string    `json:"notes,omitempty"`
 	lastPromptModTime time.Time // mtime cache for updateGeminiLatestPrompt (not serialized)
+	lastPromptRefresh time.Time // rate limit for refreshClaudeLatestPromptLocked (not serialized)
 
 	// Color is an optional user-chosen tint for this session's TUI row (issue #391).
 	// Accepts a lipgloss-compatible color spec:
@@ -2903,6 +2904,12 @@ func (i *Instance) updateStatus(pass *StatusUpdatePass, syncMetadata bool) error
 		// reconciliation below would ever run.
 		i.releaseAuthHoldIfHealthyLocked()
 		i.statusSampledLive = true
+		// This path returns before the metadata sync at the end, so refresh
+		// the list preview's latest prompt here, or a hook-driven Claude
+		// session keeps showing whatever prompt was stored long ago.
+		if syncMetadata && (i.Status == StatusRunning || i.Status == StatusWaiting) {
+			i.refreshClaudeLatestPromptLocked()
+		}
 		return nil
 	}
 
