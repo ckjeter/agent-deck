@@ -336,6 +336,7 @@ const (
 	IconOpenCode = "🌐"
 	IconCodex    = "💻"
 	IconPi       = "π"
+	IconDevin    = "◇"
 	IconOMP      = "⌥"
 	IconShell    = "🐚"
 )
@@ -763,6 +764,8 @@ func ToolIcon(tool string) string {
 		return "🐋"
 	case "pi":
 		return IconPi
+	case "devin":
+		return IconDevin
 	case "omp":
 		return IconOMP
 	case "shell":
@@ -803,6 +806,8 @@ func ToolColor(tool string) lipgloss.Color {
 		return ColorYellow // Gold for Hermes Agent
 	case "deepseek":
 		return ColorCyan // DeepSeek Harness
+	case "devin":
+		return ColorPurple // Devin CLI
 	case "pi":
 		return ColorAccent
 	case "omp":
