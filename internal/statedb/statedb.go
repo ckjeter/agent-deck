@@ -1705,6 +1705,15 @@ func (s *StateDB) WriteHermesSessionBinding(id, sessionID string, detectedAt tim
 	return s.writeHarnessSessionBinding(id, sessionID, "hermes", detectedAt)
 }
 
+// WriteDevinSessionBinding records the Devin session id captured from
+// devin's own sessions.db after spawn, so restart resumes that id rather
+// than the newest conversation in a shared working directory. Empty
+// sessionID writes an explicit empty string, which MergeToolDataExtras
+// honors as an intentional clear.
+func (s *StateDB) WriteDevinSessionBinding(id, sessionID string, detectedAt time.Time) error {
+	return s.writeHarnessSessionBinding(id, sessionID, "devin", detectedAt)
+}
+
 // WriteGenericSessionBinding persists a custom-tool conversation id
 // (tools configured via [tools.*] with resume_flag) into tool_data.
 // Mirrors WriteClaudeSessionBinding's json_set / withBusyRetry shape so a

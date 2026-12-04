@@ -5226,6 +5226,8 @@ func GetToolIcon(toolName string) string {
 		return "🐋"
 	case "pi":
 		return "π"
+	case "devin":
+		return "◇"
 	case "omp":
 		return "⌥"
 	case "shell":

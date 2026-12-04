@@ -566,6 +566,13 @@ func createSessionTool(command string) (string, string) {
 		command = session.GetToolCommand("cursor")
 	case "hermes":
 		tool = "hermes"
+	case "deepseek":
+		tool = "deepseek"
+		// The tool is named for the vendor; the binary it launches is `dsh`,
+		// so the raw "deepseek" preset must resolve to the real command.
+		command = session.GetToolCommand("deepseek")
+	case "devin":
+		tool = "devin"
 	default:
 		if toolDef := session.GetToolDef(command); toolDef != nil {
 			tool = command
