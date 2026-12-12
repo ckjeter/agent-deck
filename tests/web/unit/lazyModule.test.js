@@ -33,6 +33,9 @@ describe('useLazyComponent', () => {
     const c = document.createElement('div')
     const mount = (needed) => render(html`<${Probe} needed=${needed} loader=${loader} cacheKey="retry"/>`, c)
     mount(true)
+    // The effect that starts the fetch can run after a fixed 30 ms on a busy
+    // machine, so wait for the call itself before letting the rejection settle.
+    await waitFor(() => expect(calls).toBe(1))
     await settle()
     expect([c.textContent, calls]).toEqual(['none', 1])
     mount(false)
