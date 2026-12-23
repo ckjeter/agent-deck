@@ -3218,8 +3218,8 @@ func (r *SSHRunner) RestartStoppedSession(ctx context.Context, sessionID string,
 		if err := json.Unmarshal(status, &row); err != nil {
 			return fmt.Errorf("reading remote session status: %w", err)
 		}
-		if row.Status != string(StatusStopped) {
-			return fmt.Errorf("session %q is no longer stopped", sessionID)
+		if row.Status != string(StatusStopped) && row.Status != string(StatusError) {
+			return fmt.Errorf("session %q is no longer stopped or errored", sessionID)
 		}
 		output, err = r.Run(ctx, "session", "restart", "--json", "--", sessionID)
 	}

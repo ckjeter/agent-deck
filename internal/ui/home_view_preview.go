@@ -406,7 +406,7 @@ func (h *Home) renderRemotePreview(item session.Item, width, height int) string 
 		b.WriteString("\n\n")
 	}
 
-	if remoteSessionIsStopped(rs) {
+	if remoteSessionIsDead(rs) {
 		b.WriteString(dimStyle.Render("Press Enter to resume"))
 	} else {
 		b.WriteString(dimStyle.Render("Press Enter to attach via SSH"))

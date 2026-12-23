@@ -2771,7 +2771,7 @@ func (h *Home) curatedContextHints(item session.Item) []footerHint {
 			add(newQuick, "new")
 			break
 		}
-		if remoteSessionIsStopped(item.RemoteSession) {
+		if remoteSessionIsDead(item.RemoteSession) {
 			add("⏎", "resume")
 			if remoteSessionCanRestartFresh(item.RemoteSession) {
 				add(h.actionKey(hotkeyRestartFresh), "restart fresh")
