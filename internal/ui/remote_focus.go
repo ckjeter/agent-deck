@@ -122,8 +122,8 @@ func (h *Home) SelectRemoteSession(remote, id string) bool {
 
 // openRemoteSessionRow is Enter on a remote session row, shared by the Enter
 // key and `session focus --remote --attach`. An offline host is refused
-// before either attempt. A stopped row must restart before either layout can
-// attach; the receipt then opens the pane.
+// before either attempt. A dead row (stopped or error) must restart before
+// either layout can attach; the receipt then opens the pane.
 func (h *Home) openRemoteSessionRow(remoteName string, rs *session.RemoteSessionInfo) tea.Cmd {
 	if rs == nil || h.showRemoteQueueNotice(remoteName, rs) {
 		return nil
@@ -131,7 +131,7 @@ func (h *Home) openRemoteSessionRow(remoteName string, rs *session.RemoteSession
 	if cmd, refused := h.refuseOfflineAttach(remoteName); refused {
 		return cmd
 	}
-	if remoteSessionIsStopped(rs) {
+	if remoteSessionIsDead(rs) {
 		return h.restartRemoteSession(remoteName, rs.ID, rs.Title, remoteRestartAndOpen)
 	}
 	if h.embeddedLayout && h.enterEmbeddedMode() {
@@ -140,8 +140,11 @@ func (h *Home) openRemoteSessionRow(remoteName string, rs *session.RemoteSession
 	return h.attachRemoteSession(remoteName, rs.ID)
 }
 
-func remoteSessionIsStopped(rs *session.RemoteSessionInfo) bool {
-	return rs != nil && strings.EqualFold(rs.Status, string(session.StatusStopped))
+// remoteSessionIsDead reports whether a remote row has no live pane: stopped
+// or error, as sessionIsDead decides for a local row. Enter restarts it first.
+func remoteSessionIsDead(rs *session.RemoteSessionInfo) bool {
+	return rs != nil && (strings.EqualFold(rs.Status, string(session.StatusStopped)) ||
+		strings.EqualFold(rs.Status, string(session.StatusError)))
 }
 
 // remoteSessionFreshDecisionKnown reports whether the remote list carries the

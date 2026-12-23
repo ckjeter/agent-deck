@@ -575,3 +575,77 @@ func TestRemoteRestartReceiptOpensOnlySelectedRow(t *testing.T) {
 		})
 	}
 }
+
+// A remote row in error has no live pane, like a stopped one: Enter (and
+// alt+enter's SSH attach) must restart it first, as a dead local row does.
+// Live rows attach directly.
+func TestRemoteDeadRowEnterRestartsBeforeAttach(t *testing.T) {
+	for _, tc := range []struct {
+		status    string
+		wantStart bool
+	}{
+		{"stopped", true},
+		{"error", true},
+		{"running", false},
+		{"idle", false},
+		{"waiting", false},
+	} {
+		for _, key := range []struct {
+			name     string
+			embedded bool
+			msg      tea.KeyMsg
+			action   remoteRestartAction
+		}{
+			{"enter", false, tea.KeyMsg{Type: tea.KeyEnter}, remoteRestartAndOpen},
+			{"alt+enter", true, tea.KeyMsg{Type: tea.KeyEnter, Alt: true}, remoteRestartAndAttachSSH},
+		} {
+			t.Run(tc.status+"/"+key.name, func(t *testing.T) {
+				home, _ := buildRemoteFocusHome(t)
+				home.embeddedLayout = key.embedded
+				for i := range home.remoteSessions["dev"] {
+					if home.remoteSessions["dev"][i].ID == "stop-1" {
+						home.remoteSessions["dev"][i].Status = tc.status
+					}
+				}
+				home.rebuildFlatItems()
+				if !home.SelectRemoteSession("dev", "stop-1") {
+					t.Fatal("select failed")
+				}
+				_, cmd := home.handleMainKey(key.msg)
+				if cmd == nil {
+					t.Fatalf("%s on a %s remote row produced no command", key.name, tc.status)
+				}
+				got := cmd()
+				msg, restarted := got.(remoteSessionRestartedMsg)
+				if restarted != tc.wantStart {
+					t.Fatalf("%s on a %s remote row produced %T, want restart=%v", key.name, tc.status, got, tc.wantStart)
+				}
+				if restarted && msg.action != key.action {
+					t.Fatalf("%s on a %s remote row: restart action = %d, want %d", key.name, tc.status, msg.action, key.action)
+				}
+			})
+		}
+	}
+}
+
+func TestRemoteErrorRowRestartFreshKey(t *testing.T) {
+	home, _ := buildRemoteFocusHome(t)
+	for i := range home.remoteSessions["dev"] {
+		if home.remoteSessions["dev"][i].ID == "stop-1" {
+			home.remoteSessions["dev"][i].Status = "error"
+			home.remoteSessions["dev"][i].ClaudeSessionID = "claude-1"
+		}
+	}
+	home.rebuildFlatItems()
+	if !home.SelectRemoteSession("dev", "stop-1") {
+		t.Fatal("select failed")
+	}
+	_, cmd := home.handleMainKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'T'}})
+	if cmd == nil {
+		t.Fatalf("T on an errored remote row produced no command, err = %v", home.err)
+	}
+	msg, ok := cmd().(remoteSessionRestartedMsg)
+	if !ok || msg.action != remoteRestartFresh {
+		t.Fatalf("T on an errored remote row = %+v, want remoteRestartFresh", msg)
+	}
+}

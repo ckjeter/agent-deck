@@ -7354,14 +7354,14 @@ func (h *Home) handleMainKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				}
 				h.setError(fmt.Errorf("restart fresh: '%s' has no saved %s conversation to drop", h.sessionTitle(item.Session), h.sessionTool(item.Session)))
 			} else if item.Type == session.ItemTypeRemoteSession && item.RemoteSession != nil {
-				if remoteSessionIsStopped(item.RemoteSession) {
+				if remoteSessionIsDead(item.RemoteSession) {
 					if !remoteSessionCanRestartFresh(item.RemoteSession) && remoteSessionFreshDecisionKnown(item.RemoteSession) {
 						h.setError(fmt.Errorf("restart fresh: '%s' has no saved %s conversation to drop", item.RemoteSession.Title, item.RemoteSession.Tool))
 						return h, nil
 					}
 					return h, h.restartRemoteSession(item.RemoteName, item.RemoteSession.ID, item.RemoteSession.Title, remoteRestartFresh)
 				}
-				h.setError(fmt.Errorf("restart fresh: '%s' must be stopped", item.RemoteSession.Title))
+				h.setError(fmt.Errorf("restart fresh: '%s' must be stopped or errored", item.RemoteSession.Title))
 			} else {
 				h.explainKeyNeedsSession("restart fresh")
 			}
@@ -7793,7 +7793,7 @@ func (h *Home) attachSelectedLegacy() tea.Cmd {
 		})
 	case session.ItemTypeRemoteSession:
 		if item.RemoteSession != nil && !h.showRemoteQueueNotice(item.RemoteName, item.RemoteSession) {
-			if remoteSessionIsStopped(item.RemoteSession) {
+			if remoteSessionIsDead(item.RemoteSession) {
 				return h.restartRemoteSession(item.RemoteName, item.RemoteSession.ID, item.RemoteSession.Title, remoteRestartAndAttachSSH)
 			}
 			return h.attachRemoteSession(item.RemoteName, item.RemoteSession.ID)

@@ -959,6 +959,7 @@ func TestRemoteStoppedRestartReceipts(t *testing.T) {
 		{name: "fresh", fresh: true, output: `{"success":true}`, wantCalls: []string{"session restart --json --if-stopped --fresh -- id"}},
 		{name: "skipped", output: `{"success":true,"skipped":true,"reason":"auth hold"}`, wantErr: "auth hold", wantCalls: []string{restart}},
 		{name: "legacy resume", oldStatus: "stopped", output: `{"success":true}`, wantCalls: []string{restart, show, legacy}},
+		{name: "legacy errored resume", oldStatus: "error", output: `{"success":true}`, wantCalls: []string{restart, show, legacy}},
 		{name: "stale legacy row", oldStatus: "running", wantErr: "no longer stopped", wantCalls: []string{restart, show}},
 		{name: "legacy fresh", fresh: true, oldStatus: "stopped", wantErr: "update agent-deck", wantCalls: []string{"session restart --json --if-stopped --fresh -- id"}},
 	} {
