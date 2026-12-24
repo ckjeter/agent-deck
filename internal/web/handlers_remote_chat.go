@@ -73,6 +73,10 @@ func (s *Server) handleRemoteSessionChat(w http.ResponseWriter, r *http.Request)
 		s.handleRemoteSessionRoute(w, r)
 		return
 	}
+	if action == "restart" {
+		s.handleRemoteSessionRestart(w, r, name, id)
+		return
+	}
 	method := http.MethodGet
 	if action == "send" {
 		method = http.MethodPost

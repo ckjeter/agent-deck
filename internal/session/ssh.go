@@ -2988,6 +2988,54 @@ func remoteStartArgs(sessionID string, noWait bool) []string {
 	return append(args, sessionID)
 }
 
+// RestartStoppedSession asks the remote to verify the pane is stopped before
+// restarting, since the dashboard's last observed status can be stale.
+func (r *SSHRunner) RestartStoppedSession(ctx context.Context, sessionID string, fresh bool) error {
+	args := []string{"session", "restart", "--json", "--if-stopped"}
+	if fresh {
+		args = append(args, "--fresh")
+	}
+	// "--" keeps an id that looks like a flag from being parsed as one.
+	output, err := r.Run(ctx, append(args, "--", sessionID)...)
+	if isUnknownFlagError(err) && !fresh {
+		// Older decks could resume from the embedded dashboard with plain
+		// restart. Re-read the status there before falling back to that path.
+		status, showErr := r.Run(ctx, "session", "show", "--json", "--", sessionID)
+		if showErr != nil {
+			return showErr
+		}
+		var row RemoteSessionInfo
+		if err := json.Unmarshal(status, &row); err != nil {
+			return fmt.Errorf("reading remote session status: %w", err)
+		}
+		if row.Status != string(StatusStopped) && row.Status != string(StatusError) {
+			return fmt.Errorf("session %q is no longer stopped or errored", sessionID)
+		}
+		output, err = r.Run(ctx, "session", "restart", "--json", "--", sessionID)
+	}
+	if err != nil {
+		if isUnknownFlagError(err) {
+			return fmt.Errorf("update agent-deck on %s to restart a stopped session from this dashboard: %w", r.name, err)
+		}
+		return err
+	}
+	var result struct {
+		Success bool   `json:"success"`
+		Skipped bool   `json:"skipped"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return fmt.Errorf("reading remote restart result: %w", err)
+	}
+	if result.Skipped {
+		return fmt.Errorf("remote skipped restart: %s", result.Reason)
+	}
+	if !result.Success {
+		return fmt.Errorf("remote did not confirm restart")
+	}
+	return nil
+}
+
 // isUnknownFlagError reports whether a remote command failed because its
 // agent-deck does not know a flag this build sends (Go's flag package prints
 // "flag provided but not defined: -name").

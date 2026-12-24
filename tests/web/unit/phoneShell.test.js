@@ -30,7 +30,6 @@ const filterState = async name => {
 let container
 beforeEach(() => {
   localStorage.clear()
-  localStorage.setItem('agentdeck.phone.listMode', 'groups')
   container = document.createElement('div'); document.body.appendChild(container)
   phoneViewportSignal.value = true; phoneDesktopSignal.value = false
   selectedIdSignal.value = null; selectedGroupSignal.value = null
@@ -53,7 +52,7 @@ it('browses groups with prompt labels and fetches no transcript on the list', as
   await waitFor(() => expect(screen.getByRole('button', { name: 'New session' })).not.toBeDisabled())
   expect(screen.getAllByText('Prompt: Review the keyboard')).toHaveLength(2)
   expect(fetch.mock.calls.some(([path]) => path.includes('/output'))).toBe(false)
-  fireEvent.input(await openSearch(), { target: { value: 'Second session' } })
+  fireEvent.input(await openSearch(), { target: { value: 'Personal' } })
   await waitFor(() => expect(screen.queryByRole('button', { name: /First session/ })).toBeNull())
   expect(screen.getByRole('button', { name: /Second session/ })).toBeInTheDocument()
 })
@@ -348,7 +347,7 @@ it('folds search into the header: autofocus, clear text, Escape and Cancel close
   const input = await screen.findByRole('textbox', { name: 'Search sessions or groups' })
   await waitFor(() => expect(input).toHaveFocus())
   expect(container.querySelector('.phone-sessions .phone-header h1')).toBeNull()
-  fireEvent.input(input, { target: { value: 'Second session' } })
+  fireEvent.input(input, { target: { value: 'Personal' } })
   await waitFor(() => expect(screen.queryByRole('button', { name: /First session/ })).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'Clear search text' }))
   await waitFor(() => expect(screen.getByRole('button', { name: /First session/ })).toBeInTheDocument())
@@ -392,22 +391,57 @@ it('keeps New session disabled when mutations are off', async () => {
   expect(screen.getByRole('button', { name: 'New session', exact: true })).toBeDisabled()
 })
 
-it('lists every session newest first in the Recent view and remembers the choice', async () => {
-  localStorage.setItem('agentdeck.phone.listMode', 'recent')
+it('folds local sessions under one machine heading and filters by time like the TUI star key', async () => {
   const now = Date.now()
-  sessionsSignal.value = [group('Work'), member('Old session', 'Work'), group('Personal'), member('New session', 'Personal', 'running')]
-  sessionsSignal.value[1].session.lastActivityAt = new Date(now - 3 * 86400000).toISOString()
+  sessionsSignal.value = [group('Work'), member('Old session', 'Work'), group('Personal'), member('Fresh one', 'Personal', 'running')]
+  sessionsSignal.value[1].session.lastActivityAt = new Date(now - 5 * 86400000).toISOString()
   sessionsSignal.value[3].session.lastActivityAt = new Date(now - 5 * 60000).toISOString()
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation(async (path, options) => path === '/api/remotes' ? { ok: true, json: async () => ({ remotes: [
+    { name: 'ally', online: true, sessions: [
+      { id: 'r-new', title: 'Remote new', group: '', status: 'idle', tool: 'codex', path: '/srv/trip-board', last_activity_at: new Date(now - 86400000).toISOString() },
+      { id: 'r-old', title: 'Remote old', group: '', status: 'idle', last_activity_at: new Date(now - 40 * 86400000).toISOString() },
+    ] },
+  ] }) } : original(path, options))
   render(html`<${PhoneShell}/>`, container)
-  const rows = () => [...container.querySelectorAll('.phone-recent-row')].map(row => row.dataset.sessionId)
-  await waitFor(() => expect(rows()).toEqual(['New session', 'Old session']))
-  expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument()
-  expect(screen.getByText('5m')).toBeInTheDocument()
-  expect(container.querySelector('[data-group-path]')).toBeNull()
-  fireEvent.input(await openSearch(), { target: { value: 'Old' } })
-  await waitFor(() => expect(rows()).toEqual(['Old session']))
-  fireEvent.click(screen.getByRole('button', { name: 'Groups', exact: true }))
-  expect(localStorage.getItem('agentdeck.phone.listMode')).toBe('groups')
-  await waitFor(() => expect(container.querySelector('[data-group-path="Work"]')).not.toBeNull())
-  expect(container.querySelector('.phone-recent-row')).toBeNull()
+  await screen.findByRole('button', { name: /Remote old/ })
+  const local = container.querySelector('[data-machine="local"]')
+  expect(local.querySelector('[data-group-path="Work"]')).not.toBeNull()
+  const star = container.querySelector('.phone-time-filter')
+  expect(star).toHaveTextContent('All time')
+  fireEvent.click(star)
+  await waitFor(() => expect(star).toHaveTextContent('Today'))
+  fireEvent.click(star)
+  await waitFor(() => expect(star).toHaveTextContent('3 days'))
+  expect(localStorage.getItem('agentdeck.phone.timeFilter')).toBe('3d')
+  expect(screen.queryByRole('button', { name: /Old session/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /Fresh one/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Remote new/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Remote old/ })).toBeNull()
+  for (const label of ['7 days', '30 days', 'All time']) {
+    fireEvent.click(star)
+    await waitFor(() => expect(star).toHaveTextContent(label))
+  }
+  fireEvent.input(await openSearch(), { target: { value: 'trip-board codex' } })
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Remote old/ })).toBeNull())
+  expect(screen.getByRole('button', { name: /Remote new/ })).toBeInTheDocument()
+  expect(container.querySelector('[data-machine="local"]')).toBeNull()
+})
+
+it('restarts a stopped or errored session from its screen, local and remote', async () => {
+  sessionsSignal.value = [group('Work'), member('Crashed', 'Work', 'error')]
+  const original = fetch.getMockImplementation()
+  fetch.mockImplementation(async (path, options) => path === '/api/remotes' ? { ok: true, json: async () => ({ remotes: [
+    { name: 'ally', online: true, sessions: [{ id: 'r1', title: 'Dead remote', group: '', status: 'stopped', tool: 'claude' }] },
+  ] }) } : original(path, options))
+  selectedIdSignal.value = 'Crashed'
+  render(html`<${PhoneShell}/>`, container)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(fetch.mock.calls.some(([path, options]) => path === '/api/sessions/Crashed/restart' && options.method === 'POST')).toBe(true))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull())
+  selectedIdSignal.value = 'remote:ally:r1'
+  render(html`<${PhoneShell}/>`, container)
+  expect(await screen.findByText('This session is stopped.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(fetch.mock.calls.some(([path, options]) => path === '/api/remotes/ally/sessions/r1/restart' && options.method === 'POST')).toBe(true))
 })

@@ -89,6 +89,7 @@ type Server struct {
 	mcpMgr              MCPManager
 	remoteFleet         RemoteFleetLoader
 	remoteChatRunner    func(string) (remoteChatRunner, error)
+	remoteRestarter     func(name string) (remoteRestarter, error)
 	// remoteTimelineRunner opens a remote's runner for the remote timeline
 	// route; nil means the configured SSH runner. Tests inject a fake.
 	remoteTimelineRunner func(name string) (remoteTimelineRunner, error)

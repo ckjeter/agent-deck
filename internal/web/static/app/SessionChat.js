@@ -111,6 +111,76 @@ function ToolStepGroup({ steps, live }) {
   </div>`
 }
 
+// A row's time for the swipe-left reveal: the clock time, plus the date when
+// the row is not from today. '' when the row has no usable ts.
+export function rowTimeLabel(ts, now = new Date()) {
+  const at = ts ? new Date(ts) : null
+  if (!at || !(at.getTime() > 0)) return ''
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate()
+  if (sameDay) return time
+  const date = at.getFullYear() === now.getFullYear()
+    ? `${at.getMonth() + 1}/${at.getDate()}`
+    : `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()}`
+  return date + ' ' + time
+}
+
+export const TIME_PULL_MAX = 84
+
+// Dragging the chat left pulls every row aside and shows its time at the
+// right edge, and letting go slides it back. A drag that starts on something
+// that scrolls sideways itself (a code block, a table) is left to it.
+function useTimePull(list) {
+  useEffect(() => {
+    const el = list.current
+    if (!el) return
+    let start = null
+    let pulling = false
+    const scrollsSideways = target => {
+      for (let n = target; n && n !== el; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true
+      }
+      return false
+    }
+    const set = px => el.style.setProperty('--chat-pull', px + 'px')
+    const onStart = e => {
+      const t = e.touches[0]
+      start = e.touches.length === 1 && !scrollsSideways(e.target) ? { x: t.clientX, y: t.clientY } : null
+      pulling = false
+    }
+    const onMove = e => {
+      if (!start) return
+      const t = e.touches[0]
+      const dx = start.x - t.clientX
+      const dy = Math.abs(start.y - t.clientY)
+      if (!pulling) {
+        if (dy > 12 && dy > dx) { start = null; return }
+        if (dx < 12 || dx < dy * 1.5) return
+        pulling = true
+        el.dataset.pulling = 'true'
+      }
+      set(Math.max(0, Math.min(TIME_PULL_MAX, dx - 12)))
+    }
+    const onEnd = () => {
+      start = null
+      if (!pulling) return
+      pulling = false
+      delete el.dataset.pulling
+      set(0)
+    }
+    el.addEventListener('touchstart', onStart, { passive: true })
+    el.addEventListener('touchmove', onMove, { passive: true })
+    el.addEventListener('touchend', onEnd)
+    el.addEventListener('touchcancel', onEnd)
+    return () => {
+      el.removeEventListener('touchstart', onStart)
+      el.removeEventListener('touchmove', onMove)
+      el.removeEventListener('touchend', onEnd)
+      el.removeEventListener('touchcancel', onEnd)
+    }
+  }, [list])
+}
+
 export function SessionChat({ sessionId, active = true, enabled = true, initialText = '', onTextChange, endpoint, remote = false, bottomLeft, mobileComposer = false, sessionStatus = '', interactiveMenu = false, onOpenTerminal }) {
   const [latestOnly, setLatestOnly] = useState(false)
   const [messages, setMessages] = useState([])
@@ -386,6 +456,8 @@ export function SessionChat({ sessionId, active = true, enabled = true, initialT
     for (const segment of section.segments) if (segment.tools) latestToolGroup = segment.rows[0].id
   }
 
+  useTimePull(output)
+
   return html`
     <div class="session-chat">
       <div ref=${output} class="session-chat-output" aria-label="Conversation" tabIndex="0"
@@ -401,6 +473,7 @@ export function SessionChat({ sessionId, active = true, enabled = true, initialT
             return html`<div key=${m.id} data-message-id=${m.id}>
               ${!segment.tools && m.content && (group.role === 'user' ? html`<p class="session-chat-user-text">${m.content}</p>` : renderMarkdown(m.content))}
               ${segment.tools && html`<p class="session-chat-tools">Tool activity omitted</p>`}
+              ${!segment.tools && rowTimeLabel(m.timestamp) && html`<time class="chat-time" datetime=${m.timestamp} aria-hidden="true">${rowTimeLabel(m.timestamp)}</time>`}
               ${m.send && html`<p class=${'session-chat-delivery ' + m.send.state} role="status">${deliveryLabel(m.send)}${
                 m.id === 'send:' + m.send.send_id && dismissable(m.send) && canSend && html`
                   ${' · '}<button type="button" class="session-chat-link" aria-label="Edit unsent message" onClick=${() => editUnsent(m.send)}>Edit</button>

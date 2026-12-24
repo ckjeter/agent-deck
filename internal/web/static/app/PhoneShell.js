@@ -14,7 +14,8 @@ import { SessionChat } from './SessionChat.js'
 import { ToastContainer } from './Toast.js'
 import { ATTENTION_LABELS, attentionCount, sessionAttention } from './sessionAttention.js'
 import { localSessionRows, remoteSessionRows, remoteGroups } from './phoneSessionTree.js'
-import { recentEntries, recentSections, recentAge } from './phoneRecent.js'
+import { TIME_FILTER_KEY, storedTimeFilter, timeFilterLabel, nextTimeFilter, timeMatches, searchMatches } from './phoneTimeFilter.js'
+import { addToast } from './toasts.js'
 import { loadPhoneDraft, savePhoneDraft, cleanPhoneDrafts } from './phoneDrafts.js'
 import { PhoneSessionSheet, PhoneArchivedSheet, actionBlocker, createLongPress } from './PhoneSessionActions.js'
 
@@ -40,10 +41,11 @@ const ICONS = {
 }
 const icon = name => html`<svg class="phone-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor"
   stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`
-const LIST_MODE_KEY = 'agentdeck.phone.listMode'
-function storedListMode() {
-  try { return localStorage.getItem(LIST_MODE_KEY) === 'groups' ? 'groups' : 'recent' } catch { return 'recent' }
+const LOCAL_CLOSED_KEY = 'agentdeck.phone.localClosed'
+function storedLocalClosed() {
+  try { return localStorage.getItem(LOCAL_CLOSED_KEY) === 'true' } catch { return false }
 }
+const isDead = session => session?.status === 'stopped' || session?.status === 'error'
 const FILTER_LABELS = { all: 'All', running: 'Running', waiting: 'Waiting for input', attention: 'Needs attention' }
 
 function attentionBadge(count) {
@@ -76,8 +78,12 @@ export function PhoneShell() {
   const [remoteExpanded, setRemoteExpanded] = useState({})
   const [actionSheet, setActionSheet] = useState(null)
   const [archivedOpen, setArchivedOpen] = useState(false)
-  const [listMode, setListModeState] = useState(storedListMode)
-  const setListMode = mode => { setListModeState(mode); try { localStorage.setItem(LIST_MODE_KEY, mode) } catch {} }
+  const [timeFilter, setTimeFilterState] = useState(storedTimeFilter)
+  const setTimeFilter = key => { setTimeFilterState(key); try { localStorage.setItem(TIME_FILTER_KEY, key) } catch {} }
+  const [localClosed, setLocalClosedState] = useState(storedLocalClosed)
+  const setLocalClosed = closed => { setLocalClosedState(closed); try { localStorage.setItem(LOCAL_CLOSED_KEY, String(closed)) } catch {} }
+  const [restarting, setRestarting] = useState('')
+  const [restarted, setRestarted] = useState('')
   const press = useRef(null)
   if (!press.current) press.current = createLongPress(target => setActionSheet({ target, view: 'menu' }))
   const openedHere = useRef(false)
@@ -244,10 +250,29 @@ export function PhoneShell() {
   const sessionBlocker = selectedTarget ? actionBlocker(settings, selectedTarget.remote) : ''
   const overlay = more || !!actionSheet || archivedOpen
   const needle = search.trim().toLowerCase()
+  const host = fileLinkHostSignal.value || 'This machine'
+  const now = Date.now()
   const matches = s => (!waiting || s.status === 'waiting') && (!running || s.status === 'running') && (!attentionOnly || sessionAttention(s)) &&
-    (!needle || `${s.title} ${s.group} ${s.path} ${raw.get(s.id)?.latestPrompt || ''}`.toLowerCase().includes(needle))
+    timeMatches(raw.get(s.id), timeFilter, now) &&
+    searchMatches(needle, s.title, s.group, s.path, s.tool, s.id, raw.get(s.id)?.latestPrompt, host)
   const remoteMatches = (remote, s) => !s.archived && (!waiting || s.status === 'waiting') && (!running || s.status === 'running') && (!attentionOnly || sessionAttention(s)) &&
-    (!needle || `${remote.name} ${s.group || ''} ${s.title || ''}`.toLowerCase().includes(needle))
+    timeMatches(s, timeFilter, now) &&
+    searchMatches(needle, remote.name, s.group, s.title, s.tool, s.path, s.id)
+  // Restart is Enter on a dead row in the TUI: a stopped or errored session,
+  // local or on a remote. A remote's status only changes on the next remotes
+  // poll, so a done restart hides the bar until the status moves.
+  const restartSelected = async () => {
+    const key = id
+    setRestarting(key)
+    try {
+      await apiFetch('POST', remoteSelection
+        ? '/api/remotes/' + encodeURIComponent(remoteSelection.remote.name) + '/sessions/' + encodeURIComponent(remoteSelection.session.id) + '/restart'
+        : '/api/sessions/' + encodeURIComponent(key) + '/restart')
+      setRestarted(key + ':' + selected?.status)
+      addToast('Restarted ' + (selected?.title || 'session'), 'info')
+      refresh()
+    } catch {} finally { setRestarting('') }
+  }
   const remoteGroupKey = (remote, path) => 'agentdeck.phone.remoteGroup.' + encodeURIComponent(remote) + '/' + encodeURIComponent(path)
   const remoteGroupOpen = (remote, path) => {
     const key = remoteGroupKey(remote, path)
@@ -290,31 +315,10 @@ export function PhoneShell() {
     </button>`
   }
   const visible = sessions.filter(matches)
-  const now = Date.now()
-  const recentRow = entry => {
-    const s = entry.session
-    const remote = entry.kind === 'remote' ? entry.remote : null
-    const rowKey = remote ? 'remote:' + encodeURIComponent(remote.name) + ':' + encodeURIComponent(s.id) : s.id
-    const target = remote ? remoteTarget(remote, s) : localTarget(s)
-    const prompt = !remote && raw.get(s.id)?.latestPrompt
-    const where = remote ? remote.name + (s.group ? ' / ' + s.group : '') : s.group
-    return html`<button type="button" class="phone-session phone-recent-row" data-session-id=${s.id} data-remote=${remote?.name} key=${rowKey}
-      ...${press.current.bind(rowKey, target)} onClick=${() => { if (!press.current.consumeClick(rowKey)) open({ id: rowKey }) }}>
-      <span class="phone-session-top"><strong>${s.title || s.id}</strong>${statusMarker(s)}</span>
-      <span class="phone-session-meta">
-        <span class="phone-recent-where">${[where, s.tool].filter(Boolean).join(' · ')}${remote && (!remote.online || remote.stale) ? ' · Last known status' : ''}</span>
-        ${entry.at ? html`<span class="phone-recent-age">${recentAge(entry.at, now)}</span>` : null}
-      </span>
-      ${prompt && html`<span class="phone-preview">${prompt.split(/\r?\n/)[0]}</span>`}
-    </button>`
-  }
-  const recent = listMode === 'recent' ? recentSections(recentEntries(
-    visible.map(session => ({ session, raw: raw.get(session.id) })),
-    remotes.flatMap(remote => (remote.sessions || []).filter(s => remoteMatches(remote, s)).map(session => ({ remote, session })))), now) : []
-  const filtering = !!needle || waiting || running || attentionOnly
+  const filtering = !!needle || waiting || running || attentionOnly || timeFilter !== 'all'
   const rows = group => localSessionRows(byGroup[group.path] || [], group.depth, matches)
   const groupMatches = group => visible.some(s => s.group === group.path || s.group.startsWith(group.path + '/')) ||
-    (!waiting && !running && !attentionOnly && (!needle || `${group.name} ${group.path}`.toLowerCase().includes(needle)))
+    (!waiting && !running && !attentionOnly && timeFilter === 'all' && (!needle || `${group.name} ${group.path}`.toLowerCase().includes(needle)))
   const totalAttention = sessions.filter(s => sessionAttention(s)).length + remotes.reduce((count, remote) =>
     count + (remote.sessions || []).filter(s => !s.archived && sessionAttention(s)).length, 0)
 
@@ -329,6 +333,10 @@ export function PhoneShell() {
           <button type="button" onClick=${() => setMore(true)} aria-label="Session menu">⋯</button>
         </header>`}
         ${id && selected?.status === 'error' && html`<p class="phone-session-error" role="alert" title=${selectedDetail}>Session error${selectedDetail ? ' · ' + selectedDetail : ''}</p>`}
+        ${id && canMutate && isDead(selected) && restarted !== id + ':' + selected.status && html`<div class="phone-restart" role="status">
+          <span>${selected.status === 'error' ? 'This session hit an error.' : 'This session is stopped.'}</span>
+          <button type="button" disabled=${restarting === id} onClick=${restartSelected}>${restarting === id ? 'Restarting…' : 'Restart'}</button>
+        </div>`}
         ${id && error && html`<p class="phone-error" role="alert">${error}</p>`}
         <main hidden=${!!id} class="phone-sessions">
           <header class="phone-header" data-searching=${searchOpen}>
@@ -359,24 +367,22 @@ export function PhoneShell() {
                   <span class="phone-filter-check" aria-hidden="true">${filterKey === key ? '✓' : ''}</span>
                 </button>`)}
             </div>`}
-          <div class="phone-list-mode" role="group" aria-label="List view">
-            ${[['recent', 'Recent'], ['groups', 'Groups']].map(([mode, label]) => html`
-              <button type="button" key=${mode} aria-pressed=${listMode === mode} onClick=${() => setListMode(mode)}>${label}</button>`)}
+          <div class="phone-time-filter-row">
+            <button type="button" class="phone-time-filter" data-active=${timeFilter !== 'all'}
+              aria-label=${'Active: ' + timeFilterLabel(timeFilter) + '. Tap to change'}
+              onClick=${() => setTimeFilter(nextTimeFilter(timeFilter))}>${'＊ ' + timeFilterLabel(timeFilter)}</button>
           </div>
           <div ref=${list} class="phone-list" onTouchStart=${e => { touchStart.current = list.current.scrollTop <= 0 ? e.touches[0].clientY : null }}
             onTouchEnd=${e => { if (touchStart.current !== null && e.changedTouches[0].clientY - touchStart.current > 80) refresh(); touchStart.current = null }}>
             ${!sessionsLoadedSignal.value && html`<p>Loading sessions…</p>`}
             ${sessionsLoadedSignal.value && !sessions.length && html`<p>${remotes.length ? 'No local sessions yet.' : 'No sessions yet.'} Create a session to get started.</p>`}
-            ${listMode === 'recent' && sessionsLoadedSignal.value && filtering && !recent.length && html`<p>No matches. <button onClick=${() => { setSearch(''); applyFilter('all') }}>Clear search</button></p>`}
-            ${listMode === 'recent' && recent.map(section => html`
-              <section key=${section.label} class="phone-recent-section" aria-label=${section.label}>
-                <h2 class="phone-recent-heading">${section.label}</h2>
-                ${section.entries.map(recentRow)}
-              </section>`)}
-            ${listMode === 'recent' && remoteError && html`<p role="alert">Remote sessions: ${remoteError}</p>`}
-            ${listMode === 'groups' && html`
-            ${filtering && !groups.some(groupMatches) && !remotes.some(r => (r.sessions || []).some(s => remoteMatches(r, s))) && html`<p>No matches. <button onClick=${() => { setSearch(''); applyFilter('all') }}>Clear search</button></p>`}
-            ${groups.filter(g => filtering ? groupMatches(g) : isGroupVisible(groupExpandedSignal.value, g.path)).map(g => html`
+            ${filtering && !groups.some(groupMatches) && !remotes.some(r => (r.sessions || []).some(s => remoteMatches(r, s))) && html`<p>No matches. <button onClick=${() => { setSearch(''); applyFilter('all'); setTimeFilter('all') }}>Clear search</button></p>`}
+            ${(!filtering || groups.some(groupMatches)) && groups.length > 0 && html`<section class="phone-machine" data-machine="local" aria-label=${'Machine ' + host}>
+              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${filtering || !localClosed} onClick=${() => setLocalClosed(!localClosed)}>
+                <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || !localClosed ? '▾' : '▸'}</span> ${host}</span>
+                <span class="phone-group-counts"><span>${filtering ? visible.length : sessions.length}</span>${attentionBadge(sessions.filter(s => sessionAttention(s)).length)}</span>
+              </button></div>
+            ${(filtering || !localClosed) && groups.filter(g => filtering ? groupMatches(g) : isGroupVisible(groupExpandedSignal.value, g.path)).map(g => html`
               <section key=${g.path} data-group-path=${g.path} class="phone-group" style=${{ '--group-depth': g.depth || 0 }}>
                 <div class="phone-group-heading">
                   <button type="button" disabled=${!settings} aria-expanded=${filtering || isGroupOpen(groupExpandedSignal.value, g.path)} onClick=${() => toggleGroupOpen(g.path)}>
@@ -386,12 +392,14 @@ export function PhoneShell() {
                 </div>
                 ${(filtering || isGroupOpen(groupExpandedSignal.value, g.path)) && rows(g).map(localRow)}
               </section>`)}
+            </section>`}
             ${remoteError && html`<p role="alert">Remote sessions: ${remoteError}</p>`}
             ${remotes.map(remote => {
               const remoteGroupRows = remoteGroups(remote.sessions || [])
               const allSessions = remoteGroupRows.flatMap(g => g.sessions)
-              return html`<section class="phone-group" key=${'remote:' + remote.name} aria-label=${'Remote ' + remote.name}>
-              <div class="phone-group-heading"><button type="button" aria-expanded=${filtering || remoteGroupOpen(remote.name, '')} onClick=${() => toggleRemoteGroup(remote.name, '')}>
+              if (filtering && !allSessions.some(s => remoteMatches(remote, s))) return null
+              return html`<section class="phone-group phone-machine" key=${'remote:' + remote.name} aria-label=${'Remote ' + remote.name}>
+              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${filtering || remoteGroupOpen(remote.name, '')} onClick=${() => toggleRemoteGroup(remote.name, '')}>
                 <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || remoteGroupOpen(remote.name, '') ? '▾' : '▸'}</span> ${remote.name} <small>${remote.online ? 'Online' : 'Offline'}${remote.stale ? ' · Stale' : ''}</small></span>
                 <span class="phone-group-counts"><span>${allSessions.length}</span>${attentionBadge(allSessions.filter(s => sessionAttention(s)).length)}</span>
               </button></div>
@@ -404,7 +412,7 @@ export function PhoneShell() {
                   ${(filtering || remoteGroupOpen(remote.name, g.path)) && remoteSessionRows(g.sessions, g.depth + 1, s => remoteMatches(remote, s)).map(row => remoteRow(remote, row))}
                 </section>`)}
               ${!(remote.sessions || []).some(s => !s.archived) && html`<p>${remote.online ? 'No sessions' : 'Remote unavailable'}</p>`}
-            </section>`})}`}
+            </section>`})}
           </div>
         </main>
         ${id && html`<main class="phone-conversation">
