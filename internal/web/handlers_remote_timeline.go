@@ -86,11 +86,18 @@ func (s *Server) handleRemoteSessionRoute(w http.ResponseWriter, r *http.Request
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/remotes/"), "/")
-	if len(parts) != 4 || parts[0] == "" || parts[1] != "sessions" || parts[2] == "" || parts[3] != "timeline" {
+	if len(parts) != 4 || parts[0] == "" || parts[1] != "sessions" || parts[2] == "" {
 		writeAPIError(w, http.StatusNotFound, ErrCodeNotFound, "route not found")
 		return
 	}
-	s.handleRemoteSessionTimeline(w, r, parts[0], parts[2])
+	switch parts[3] {
+	case "timeline":
+		s.handleRemoteSessionTimeline(w, r, parts[0], parts[2])
+	case "restart":
+		s.handleRemoteSessionRestart(w, r, parts[0], parts[2])
+	default:
+		writeAPIError(w, http.StatusNotFound, ErrCodeNotFound, "route not found")
+	}
 }
 
 // handleRemoteSessionTimeline is GET /api/remotes/{name}/sessions/{id}/timeline:

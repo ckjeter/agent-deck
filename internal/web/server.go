@@ -125,6 +125,9 @@ type Server struct {
 	// remoteTimelineRunner opens a remote's runner for the remote timeline
 	// route; nil means the configured SSH runner. Tests inject a fake.
 	remoteTimelineRunner func(name string) (remoteTimelineRunner, error)
+	// remoteRestarter opens a remote's runner for the remote restart route;
+	// nil means the configured SSH runner. Tests inject a fake.
+	remoteRestarter func(name string) (remoteRestarter, error)
 	// statusWorkerStarts is when GET send-status last started each
 	// session's delivery worker (handlers_session_send.go).
 	statusWorkerMu     sync.Mutex

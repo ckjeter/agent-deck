@@ -7,7 +7,9 @@ import { sessionsLoadedSignal, selectedIdSignal, selectedGroupSignal, selectSess
 import { menuModelSignal, toggleGroupOpen, isGroupOpen, isGroupVisible, parentGroupPath,
   openCreateSessionForGroup } from './dataModel.js'
 import { groupExpandedSignal } from './uiState.js'
-import { authHeaders } from './api.js'
+import { authHeaders, apiFetch } from './api.js'
+import { addToast } from './toasts.js'
+import { noteSessionStarted } from './terminalReconnect.js'
 import { useDesktopLayout } from './phoneLayout.js'
 import { useLazyComponent } from './lazyModule.js'
 import { installViewportInsets } from './viewportInsets.js'
@@ -179,6 +181,39 @@ function SessionList({ onOpen, remotes, remoteError }) {
   </main>`
 }
 
+export function isDeadSession(session) {
+  return session?.status === 'stopped' || session?.status === 'error'
+}
+
+export function restartPath(id, remote) {
+  return remote
+    ? `/api/remotes/${encodeURIComponent(remote.remoteName)}/sessions/${encodeURIComponent(remote.sessionId)}/restart`
+    : `/api/sessions/${encodeURIComponent(id)}/restart`
+}
+
+// RestartBar is Enter on a dead row in the TUI: a stopped or errored session,
+// local or on a remote, restarts from here. A remote's status only refreshes
+// on the list's next poll, so a done restart hides the bar until then.
+function RestartBar({ id, remote, session }) {
+  const [state, setState] = useState('')
+  if (!mutationsEnabledSignal.value || !isDeadSession(session) || state === 'done') return null
+  const restart = async () => {
+    setState('busy')
+    try {
+      await apiFetch('POST', restartPath(id, remote))
+      if (!remote) noteSessionStarted(id)
+      addToast(`Restarted ${session.title || 'session'}`, 'info')
+      setState('done')
+    } catch {
+      setState('')
+    }
+  }
+  return html`<div class="phone-restart" role="status">
+    <span>${session.status === 'error' ? 'This session hit an error.' : 'This session is stopped.'}</span>
+    <button type="button" disabled=${state === 'busy'} onClick=${restart}>${state === 'busy' ? 'Restarting…' : 'Restart'}</button>
+  </div>`
+}
+
 function SessionScreen({ id, remotes, onBack }) {
   const local = menuModelSignal.value.sessions.find(s => s.id === id)
   const remote = local ? null : parseRemoteSessionKey(id)
@@ -207,6 +242,7 @@ function SessionScreen({ id, remotes, onBack }) {
       ${session && html`<${StatusMarker} session=${session}/>`}
     </header>
     ${remote && html`<p class="phone-remote-label">Remote ${remote.remoteName}</p>`}
+    ${session && html`<${RestartBar} key=${id + ':' + session.status} id=${id} remote=${remote} session=${session}/>`}
     ${pending && html`<p class="phone-pending" role="status">Loading…</p>`}
     ${tabs && html`<div class="phone-tabs" role="group" aria-label="Session view">
       ${['chat', 'terminal'].map(mode => html`

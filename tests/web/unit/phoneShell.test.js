@@ -35,12 +35,17 @@ const session = (id, groupPath, fields = {}, level = groupPath.split('/').length
 
 const remotes = vi.hoisted(() => ({ body: { remotes: [] }, ok: true, calls: 0, signals: [] }))
 const posts = vi.hoisted(() => [])
+const restarts = vi.hoisted(() => [])
 const create = vi.hoisted(() => ({ gate: null }))
 const fetchRemotes = vi.fn(async (url, opts = {}) => {
   if (opts.method === 'POST' && url === '/api/sessions') {
     posts.push(JSON.parse(opts.body))
     if (create.gate) await create.gate
     return { ok: true, json: async () => ({ sessionId: 'Fresh' }) }
+  }
+  if (opts.method === 'POST' && url.endsWith('/restart')) {
+    restarts.push(url)
+    return { ok: true, json: async () => ({ sessionId: 'x' }) }
   }
   if (url !== '/api/remotes') return { ok: true, json: async () => ({}) }
   remotes.calls++
@@ -62,6 +67,7 @@ beforeEach(() => {
   remotes.calls = 0
   remotes.signals = []
   posts.length = 0
+  restarts.length = 0
   create.gate = null
   createSessionDialogSignal.value = null
   vi.stubGlobal('fetch', fetchRemotes)
@@ -492,4 +498,38 @@ it('starts the group picker on the selected group', async () => {
   mount()
   fireEvent.click(screen.getByRole('button', { name: 'New session' }))
   expect((await screen.findByTestId('create-session-group-picker')).value).toBe('ops')
+})
+
+it('restarts an errored local session from its screen, the way Enter does in the TUI', async () => {
+  mutationsEnabledSignal.value = true
+  selectSession('Crashed')
+  mount()
+  expect(screen.getByText('This session hit an error.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(restarts).toEqual(['/api/sessions/Crashed/restart']))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull())
+})
+
+it('restarts a stopped or errored remote session through the remote route', async () => {
+  mutationsEnabledSignal.value = true
+  remotes.body = { remotes: [{ name: 'ally', online: true, sessions: [
+    { id: 'r1', title: 'dead', tool: 'claude', status: 'error' },
+    { id: 'r2', title: 'live', tool: 'claude', status: 'running' },
+  ] }] }
+  mount()
+  fireEvent.click(await screen.findByRole('button', { name: /^dead/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Restart' }))
+  await waitFor(() => expect(restarts).toEqual(['/api/remotes/ally/sessions/r1/restart']))
+})
+
+it('offers no restart for a live session or with mutations off', () => {
+  mutationsEnabledSignal.value = true
+  selectSession('Builder')
+  mount()
+  expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+  render(null, container)
+  mutationsEnabledSignal.value = false
+  selectSession('Crashed')
+  mount()
+  expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
 })

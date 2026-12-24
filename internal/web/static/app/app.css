@@ -1493,6 +1493,8 @@ div.chat-tool, .chat-tool summary, .chat-note { overflow: hidden; text-overflow:
 .phone-remote-note, .phone-remote-error, .phone-remote-label { margin: 6px 0 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .phone-remote-error { color: var(--status-error); }
 .phone-remote-label { margin: 0; padding: 6px 12px 0; }
+.phone-restart { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 15px; }
+.phone-restart button { min-height: 40px; padding: 0 16px; }
 .phone-shell .phone-clear { display: block; margin-top: 8px; }
 .phone-shell .phone-new { flex-shrink: 0; }
 .phone-shell .overlay {
