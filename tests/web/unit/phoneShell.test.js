@@ -418,6 +418,11 @@ it('folds local sessions under one machine heading and filters by time like the 
   expect(screen.getByRole('button', { name: /Fresh one/ })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: /Remote new/ })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Remote old/ })).toBeNull()
+  // A time filter still lets a machine fold away.
+  fireEvent.click(screen.getByRole('button', { name: /ally/ }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Remote new/ })).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: /ally/ }))
+  await screen.findByRole('button', { name: /Remote new/ })
   for (const label of ['7 days', '30 days', 'All time']) {
     fireEvent.click(star)
     await waitFor(() => expect(star).toHaveTextContent(label))

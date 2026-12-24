@@ -316,6 +316,7 @@ export function PhoneShell() {
   }
   const visible = sessions.filter(matches)
   const filtering = !!needle || waiting || running || attentionOnly || timeFilter !== 'all'
+  const forceOpen = !!needle || waiting || running || attentionOnly
   const rows = group => localSessionRows(byGroup[group.path] || [], group.depth, matches)
   const groupMatches = group => visible.some(s => s.group === group.path || s.group.startsWith(group.path + '/')) ||
     (!waiting && !running && !attentionOnly && timeFilter === 'all' && (!needle || `${group.name} ${group.path}`.toLowerCase().includes(needle)))
@@ -378,19 +379,19 @@ export function PhoneShell() {
             ${sessionsLoadedSignal.value && !sessions.length && html`<p>${remotes.length ? 'No local sessions yet.' : 'No sessions yet.'} Create a session to get started.</p>`}
             ${filtering && !groups.some(groupMatches) && !remotes.some(r => (r.sessions || []).some(s => remoteMatches(r, s))) && html`<p>No matches. <button onClick=${() => { setSearch(''); applyFilter('all'); setTimeFilter('all') }}>Clear search</button></p>`}
             ${(!filtering || groups.some(groupMatches)) && groups.length > 0 && html`<section class="phone-machine" data-machine="local" aria-label=${'Machine ' + host}>
-              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${filtering || !localClosed} onClick=${() => setLocalClosed(!localClosed)}>
-                <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || !localClosed ? '▾' : '▸'}</span> ${host}</span>
+              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${forceOpen || !localClosed} onClick=${() => setLocalClosed(!localClosed)}>
+                <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${forceOpen || !localClosed ? '▾' : '▸'}</span> ${host}</span>
                 <span class="phone-group-counts"><span>${filtering ? visible.length : sessions.length}</span>${attentionBadge(sessions.filter(s => sessionAttention(s)).length)}</span>
               </button></div>
-            ${(filtering || !localClosed) && groups.filter(g => filtering ? groupMatches(g) : isGroupVisible(groupExpandedSignal.value, g.path)).map(g => html`
+            ${(forceOpen || !localClosed) && groups.filter(g => (!filtering || groupMatches(g)) && (forceOpen || isGroupVisible(groupExpandedSignal.value, g.path))).map(g => html`
               <section key=${g.path} data-group-path=${g.path} class="phone-group" style=${{ '--group-depth': g.depth || 0 }}>
                 <div class="phone-group-heading">
-                  <button type="button" disabled=${!settings} aria-expanded=${filtering || isGroupOpen(groupExpandedSignal.value, g.path)} onClick=${() => toggleGroupOpen(g.path)}>
-                    <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || isGroupOpen(groupExpandedSignal.value, g.path) ? '▾' : '▸'}</span> ${g.name}</span>
+                  <button type="button" disabled=${!settings} aria-expanded=${forceOpen || isGroupOpen(groupExpandedSignal.value, g.path)} onClick=${() => toggleGroupOpen(g.path)}>
+                    <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${forceOpen || isGroupOpen(groupExpandedSignal.value, g.path) ? '▾' : '▸'}</span> ${g.name}</span>
                     <span class="phone-group-counts"><span>${g.sessionCount}</span>${attentionBadge(attentionCount(sessions, g.path))}</span>
                   </button>
                 </div>
-                ${(filtering || isGroupOpen(groupExpandedSignal.value, g.path)) && rows(g).map(localRow)}
+                ${(forceOpen || isGroupOpen(groupExpandedSignal.value, g.path)) && rows(g).map(localRow)}
               </section>`)}
             </section>`}
             ${remoteError && html`<p role="alert">Remote sessions: ${remoteError}</p>`}
@@ -399,17 +400,17 @@ export function PhoneShell() {
               const allSessions = remoteGroupRows.flatMap(g => g.sessions)
               if (filtering && !allSessions.some(s => remoteMatches(remote, s))) return null
               return html`<section class="phone-group phone-machine" key=${'remote:' + remote.name} aria-label=${'Remote ' + remote.name}>
-              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${filtering || remoteGroupOpen(remote.name, '')} onClick=${() => toggleRemoteGroup(remote.name, '')}>
-                <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || remoteGroupOpen(remote.name, '') ? '▾' : '▸'}</span> ${remote.name} <small>${remote.online ? 'Online' : 'Offline'}${remote.stale ? ' · Stale' : ''}</small></span>
+              <div class="phone-group-heading phone-machine-heading"><button type="button" aria-expanded=${forceOpen || remoteGroupOpen(remote.name, '')} onClick=${() => toggleRemoteGroup(remote.name, '')}>
+                <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${forceOpen || remoteGroupOpen(remote.name, '') ? '▾' : '▸'}</span> ${remote.name} <small>${remote.online ? 'Online' : 'Offline'}${remote.stale ? ' · Stale' : ''}</small></span>
                 <span class="phone-group-counts"><span>${allSessions.length}</span>${attentionBadge(allSessions.filter(s => sessionAttention(s)).length)}</span>
               </button></div>
-              ${(filtering || remoteGroupOpen(remote.name, '')) && remoteGroupRows.filter(g => filtering ? remoteGroupMatches(remote, g, allSessions) : remoteGroupVisible(remote.name, g.path)).map(g => html`
+              ${(forceOpen || remoteGroupOpen(remote.name, '')) && remoteGroupRows.filter(g => (!filtering || remoteGroupMatches(remote, g, allSessions)) && (forceOpen || remoteGroupVisible(remote.name, g.path))).map(g => html`
                 <section key=${g.path} data-remote-group-path=${g.path} class="phone-group" style=${{ '--group-depth': g.depth + 1 }}>
-                  <div class="phone-group-heading"><button type="button" aria-expanded=${filtering || remoteGroupOpen(remote.name, g.path)} onClick=${() => toggleRemoteGroup(remote.name, g.path)}>
-                    <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${filtering || remoteGroupOpen(remote.name, g.path) ? '▾' : '▸'}</span> ${g.name}</span>
+                  <div class="phone-group-heading"><button type="button" aria-expanded=${forceOpen || remoteGroupOpen(remote.name, g.path)} onClick=${() => toggleRemoteGroup(remote.name, g.path)}>
+                    <span class="phone-group-name"><span class="phone-group-chevron" aria-hidden="true">${forceOpen || remoteGroupOpen(remote.name, g.path) ? '▾' : '▸'}</span> ${g.name}</span>
                     <span class="phone-group-counts"><span>${g.sessionCount}</span>${attentionBadge(attentionCount(allSessions, g.path))}</span>
                   </button></div>
-                  ${(filtering || remoteGroupOpen(remote.name, g.path)) && remoteSessionRows(g.sessions, g.depth + 1, s => remoteMatches(remote, s)).map(row => remoteRow(remote, row))}
+                  ${(forceOpen || remoteGroupOpen(remote.name, g.path)) && remoteSessionRows(g.sessions, g.depth + 1, s => remoteMatches(remote, s)).map(row => remoteRow(remote, row))}
                 </section>`)}
               ${!(remote.sessions || []).some(s => !s.archived) && html`<p>${remote.online ? 'No sessions' : 'Remote unavailable'}</p>`}
             </section>`})}
