@@ -986,3 +986,19 @@ func TestSSHRunnerRemoveSession_UsesSessionRemove(t *testing.T) {
 		t.Fatalf("argv = %v, want %v (a bare 'remove' kills the session instead of dropping its row)", calls[0], want)
 	}
 }
+
+func TestBuildRemoteCommand_KeepSendWorkersScopesOnlySends(t *testing.T) {
+	runner := &SSHRunner{AgentDeckPath: "agent-deck", KeepSendWorkers: true}
+	plain := "'agent-deck' 'session' 'send' 'abc' '--queue'"
+	want := "if systemd-run --user --scope -q --collect true >/dev/null 2>&1; then exec systemd-run --user --scope -q --collect " + plain + "; else exec " + plain + "; fi"
+	if got := runner.buildRemoteCommand("session", "send", "abc", "--queue"); got != want {
+		t.Fatalf("send command = %q, want %q", got, want)
+	}
+	if got := runner.buildRemoteCommand("session", "output", "abc"); strings.Contains(got, "systemd-run") {
+		t.Fatalf("output command is scoped: %q", got)
+	}
+	runner.KeepSendWorkers = false
+	if got := runner.buildRemoteCommand("session", "send", "abc", "--queue"); got != plain {
+		t.Fatalf("send command = %q, want %q", got, plain)
+	}
+}

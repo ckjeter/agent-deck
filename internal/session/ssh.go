@@ -169,7 +169,11 @@ func isStaleSocketDialErr(err error) bool {
 type SSHRunner struct {
 	Host          string // SSH destination (e.g., "user@host")
 	AgentDeckPath string // Remote agent-deck binary path
-	Profile       string // Remote profile name
+	// KeepSendWorkers runs `session send` and `session send-status` in a systemd
+	// user scope where the remote has one, so the queue worker they start
+	// outlives the SSH command.
+	KeepSendWorkers bool
+	Profile         string // Remote profile name
 
 	// commandTimeout bounds each remote command; zero means the 30s default.
 	commandTimeout time.Duration
@@ -1178,7 +1182,17 @@ func (r *SSHRunner) buildRemoteCommand(args ...string) string {
 	for _, arg := range args {
 		parts = append(parts, shellQuote(arg))
 	}
-	return strings.Join(parts, " ")
+	cmd := strings.Join(parts, " ")
+	if r.KeepSendWorkers && len(args) > 1 && args[0] == "session" && (args[1] == "send" || args[1] == "send-status") {
+		// A queued send leaves a background worker behind. A remote whose
+		// logind kills a login session's processes on logout
+		// (KillUserProcesses=true, the Bazzite default) kills that worker when
+		// this SSH command returns, so the send stays queued forever. A user
+		// scope is outside the login session and survives it.
+		scope := "systemd-run --user --scope -q --collect "
+		return "if " + scope + "true >/dev/null 2>&1; then exec " + scope + cmd + "; else exec " + cmd + "; fi"
+	}
+	return cmd
 }
 
 // remoteArgv is buildRemoteCommand's command as unquoted argv.

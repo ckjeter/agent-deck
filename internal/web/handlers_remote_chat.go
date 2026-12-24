@@ -32,7 +32,9 @@ func configuredRemoteChatRunner(name string) (remoteChatRunner, error) {
 	if !ok {
 		return nil, fmt.Errorf("remote is not configured")
 	}
-	return session.NewSSHRunner(name, remote), nil
+	runner := session.NewSSHRunner(name, remote)
+	runner.KeepSendWorkers = true
+	return runner, nil
 }
 
 type remoteChatSend struct {
