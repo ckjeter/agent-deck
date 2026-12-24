@@ -116,6 +116,11 @@ type MenuSession struct {
 	TmuxSocketName string    `json:"tmuxSocketName,omitempty"`
 	CreatedAt      time.Time `json:"createdAt"`
 	LastAccessedAt time.Time `json:"lastAccessedAt,omitempty"`
+	// LastActivityAt is Instance.DisplayLastActivityTime() cut to the minute,
+	// the time the TUI's `*` time filter matches on. The phone list filters
+	// on it. Whole minutes keep a busy session from changing the snapshot on
+	// every tick.
+	LastActivityAt time.Time `json:"lastActivityAt,omitempty"`
 	ArchivedAt     time.Time `json:"archivedAt,omitempty"`
 
 	// Fields below mirror *session.Instance state visible in the TUI
@@ -261,6 +266,7 @@ func ToMenuSession(inst *session.Instance) *MenuSession {
 		TmuxSocketName:     inst.TmuxSocketName,
 		CreatedAt:          inst.CreatedAt,
 		LastAccessedAt:     inst.GetLastAccessedAtThreadSafe(),
+		LastActivityAt:     inst.DisplayLastActivityTime().Truncate(time.Minute),
 		ArchivedAt:         inst.ArchivedAtThreadSafe(),
 		IsConductor:        inst.IsConductor,
 		ConductorName:      inst.ResolveConductorNameThreadSafe(),

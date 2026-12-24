@@ -1392,6 +1392,14 @@ body[data-rail="hidden"] .rightrail { display: none; }
   padding: 0 8px; overflow-wrap: anywhere;
 }
 .session-chat > * { margin: 10px 0; }
+.session-chat { overflow-x: hidden; --chat-pull: 0px; }
+.chat-row, .session-chat > .chat-send { position: relative; transform: translateX(calc(-1 * var(--chat-pull))); transition: transform 0.2s ease-out; }
+.session-chat[data-pulling="true"] > * { transition: none; }
+.chat-row > * { margin-top: 0; margin-bottom: 0; }
+.chat-time {
+  position: absolute; top: 4px; left: 100%; width: 76px; margin-left: 8px;
+  font-size: 12px; line-height: 1.3; color: var(--muted); text-align: left; white-space: normal; pointer-events: none;
+}
 .chat-user {
   width: fit-content; max-width: 90%; margin-left: auto; padding: 8px 12px;
   border-radius: 6px; background: var(--panel); border: 1px solid var(--border); white-space: pre-wrap;
@@ -1493,6 +1501,11 @@ div.chat-tool, .chat-tool summary, .chat-note { overflow: hidden; text-overflow:
 .phone-remote-note, .phone-remote-error, .phone-remote-label { margin: 6px 0 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .phone-remote-error { color: var(--status-error); }
 .phone-remote-label { margin: 0; padding: 6px 12px 0; }
+.phone-shell .phone-machine > .phone-group-heading { font-size: 17px; padding-top: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.phone-machine { margin-bottom: 10px; }
+.phone-local > .phone-group { padding-left: 8px; }
+.phone-remote-group { margin: 8px 0 2px; padding-left: 8px; font-size: 13px; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+.phone-shell .phone-time-filter { flex: none; }
 .phone-restart { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 12px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 15px; }
 .phone-restart button { min-height: 40px; padding: 0 16px; }
 .phone-shell .phone-clear { display: block; margin-top: 8px; }

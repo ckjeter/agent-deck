@@ -3,7 +3,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { sessionsLoadedSignal, selectedIdSignal, selectedGroupSignal, selectSession,
-  mutationsEnabledSignal, createSessionDialogSignal } from './state.js'
+  mutationsEnabledSignal, createSessionDialogSignal, fileLinkHostSignal } from './state.js'
 import { menuModelSignal, toggleGroupOpen, isGroupOpen, isGroupVisible, parentGroupPath,
   openCreateSessionForGroup } from './dataModel.js'
 import { groupExpandedSignal } from './uiState.js'
@@ -15,7 +15,8 @@ import { useLazyComponent } from './lazyModule.js'
 import { installViewportInsets } from './viewportInsets.js'
 import { ToastContainer } from './Toast.js'
 import { ATTENTION_LABELS, attentionCount, sessionAttention } from './sessionAttention.js'
-import { PHONE_FILTERS, filterLabel, statusMatches, searchMatches, remoteSessionKey, parseRemoteSessionKey } from './phoneList.js'
+import { PHONE_FILTERS, filterLabel, statusMatches, searchMatches, remoteSessionKey, parseRemoteSessionKey,
+  TIME_FILTERS, timeFilterLabel, nextTimeFilter, timeMatches } from './phoneList.js'
 
 export const REMOTE_POLL_MS = 15000
 
@@ -97,6 +98,25 @@ function FilterMenu({ filter, onChange }) {
   </div>`
 }
 
+// Rows of one remote by group, in the order the remote listed them.
+function remoteGroups(sessions) {
+  const groups = new Map()
+  for (const s of sessions) {
+    const key = s.group || ''
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(s)
+  }
+  return [...groups]
+}
+
+const TIME_FILTER_KEY = 'agentdeck.phone.timeFilter'
+function savedTimeFilter() {
+  try {
+    const v = localStorage.getItem(TIME_FILTER_KEY)
+    return TIME_FILTERS.some(([k]) => k === v) ? v : 'all'
+  } catch { return 'all' }
+}
+
 function RemoteSection({ remote, open, onToggle, filtering, matches, onOpen }) {
   const unavailable = !remote.online || remote.stale
   const sessions = (remote.sessions || []).filter(s => !s.archived)
@@ -105,7 +125,7 @@ function RemoteSection({ remote, open, onToggle, filtering, matches, onOpen }) {
   const expanded = filtering || open
   const needs = unavailable ? 0 : sessions.filter(s => sessionAttention(s)).length
   const state = !remote.online ? 'Offline' : remote.stale ? 'Stale' : ''
-  return html`<section class="phone-group phone-remote" data-remote=${remote.name} aria-label=${'Remote ' + remote.name}>
+  return html`<section class="phone-group phone-remote phone-machine" data-remote=${remote.name} aria-label=${'Remote ' + remote.name}>
     <button type="button" class="phone-group-heading" aria-expanded=${expanded} disabled=${filtering} onClick=${onToggle}>
       <span class="phone-group-name"><span aria-hidden="true">${expanded ? '▾' : '▸'}</span> ${remote.name}</span>
       <span class="phone-group-counts">
@@ -115,8 +135,10 @@ function RemoteSection({ remote, open, onToggle, filtering, matches, onOpen }) {
     </button>
     ${expanded && unavailable && html`<p class="phone-remote-note">${state === 'Offline' ? 'Remote offline' : 'Remote status is stale'}${remote.issue ? ': ' + remote.issue : ''}. Sessions hidden.</p>`}
     ${expanded && !unavailable && !shown.length && html`<p class="phone-remote-note">No sessions.</p>`}
-    ${expanded && shown.map(s => html`<${SessionRow} key=${s.id} session=${s} depth=${0} nested=${false}
-      meta=${s.group ? s.tool + ' · ' + s.group : s.tool} onOpen=${() => onOpen(remoteSessionKey(remote.name, s.id))}/>`)}
+    ${expanded && remoteGroups(shown).map(([group, rows]) => html`
+      ${group && html`<p key=${'g:' + group} class="phone-remote-group">${group}</p>`}
+      ${rows.map(s => html`<${SessionRow} key=${s.id} session=${s} depth=${0} nested=${false}
+        meta=${s.tool} onOpen=${() => onOpen(remoteSessionKey(remote.name, s.id))}/>`)}`)}
   </section>`
 }
 
@@ -125,17 +147,27 @@ function SessionList({ onOpen, remotes, remoteError }) {
   const expanded = groupExpandedSignal.value
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('all')
+  const [time, setTimeState] = useState(savedTimeFilter)
+  const [localClosed, setLocalClosed] = useState(false)
   const [remoteClosed, setRemoteClosed] = useState({})
+  const setTime = next => {
+    setTimeState(next)
+    try { localStorage.setItem(TIME_FILTER_KEY, next) } catch {}
+  }
   const needle = search.trim().toLowerCase()
-  const filtering = !!needle || filter !== 'all'
-  const matches = s => statusMatches(s, filter) && searchMatches(s, needle)
+  const filtering = !!needle || filter !== 'all' || time !== 'all'
+  const host = fileLinkHostSignal.value || 'This machine'
+  const now = Date.now()
+  const matches = s => statusMatches(s, filter) && timeMatches(s, time, now) && searchMatches(s, needle, host)
   const matching = filtering ? sessions.filter(matches) : sessions
   const shownGroups = filtering
     ? groups.filter(g => matching.some(s => s.group === g.path || s.group?.startsWith(g.path + '/')))
     : groups.filter(g => isGroupVisible(expanded, g.path))
-  const remoteMatches = remote => s => statusMatches(s, filter) && searchMatches(s, needle, remote.name)
+  const remoteMatches = remote => s => statusMatches(s, filter) && timeMatches(s, time, now) && searchMatches(s, needle, remote.name)
   const remoteHits = remotes.some(r => r.online && !r.stale && (r.sessions || []).some(s => !s.archived && remoteMatches(r)(s)))
-  const clear = () => { setSearch(''); setFilter('all') }
+  const clear = () => { setSearch(''); setFilter('all'); setTime('all') }
+  const localOpen = filtering || !localClosed
+  const localNeeds = sessions.filter(s => sessionAttention(s)).length
   return html`<main class="phone-sessions">
     <header class="phone-header phone-list-header">
       <h1>Sessions</h1>
@@ -146,6 +178,9 @@ function SessionList({ onOpen, remotes, remoteError }) {
         <input type="search" class="phone-search" aria-label="Search sessions" placeholder="Search sessions"
           value=${search} enterkeyhint="search" autocomplete="off" onInput=${e => setSearch(e.target.value)}
           onKeyDown=${e => { if (e.key === 'Escape' && search) { e.preventDefault(); setSearch('') } }}/>
+        <button type="button" class="phone-filter-button phone-time-filter" data-active=${time !== 'all'}
+          aria-label=${'Active: ' + timeFilterLabel(time) + '. Tap to change'}
+          onClick=${() => setTime(nextTimeFilter(time))}>${'＊ ' + timeFilterLabel(time)}</button>
         <${FilterMenu} filter=${filter} onChange=${setFilter}/>
       </div>
     </header>
@@ -153,26 +188,36 @@ function SessionList({ onOpen, remotes, remoteError }) {
       ${!sessionsLoadedSignal.value && html`<p role="status">Loading sessions…</p>`}
       ${sessionsLoadedSignal.value && !sessions.length && !filtering && html`<p>No sessions yet.</p>`}
       ${filtering && !matching.length && !remoteHits && html`<p role="status">No matching sessions.
-        <button type="button" class="phone-clear" onClick=${clear}>Clear search and filter</button></p>`}
-      ${shownGroups.map(g => {
-        const open = filtering || isGroupOpen(expanded, g.path)
-        const needs = attentionCount(sessions, g.path)
-        const base = g.depth + 1
-        const rows = (byGroup[g.path] || []).filter(s => !filtering || matches(s))
-        return html`<section key=${g.path} class="phone-group" data-group-path=${g.path} style=${{ '--group-depth': g.depth }}>
-          <button type="button" class="phone-group-heading" aria-expanded=${open} disabled=${filtering} onClick=${() => toggleGroupOpen(g.path)}>
-            <span class="phone-group-name"><span aria-hidden="true">${open ? '▾' : '▸'}</span> ${g.name}</span>
-            <span class="phone-group-counts">
-              <span>${g.sessionCount}</span>
-              ${needs > 0 && html`<span class="phone-group-attention">${needs} need you</span>`}
-            </span>
-          </button>
-          ${open && rows.map(s => {
-            const depth = !filtering && Number.isInteger(s.level) && s.level >= base ? s.level - base : 0
-            return html`<${SessionRow} key=${s.id} session=${s} depth=${depth} nested=${depth > 0} onOpen=${() => onOpen(s.id)}/>`
-          })}
-        </section>`
-      })}
+        <button type="button" class="phone-clear" onClick=${clear}>Clear search and filters</button></p>`}
+      ${(!filtering || matching.length > 0) && sessions.length > 0 && html`<section class="phone-machine phone-local" data-machine="local" aria-label=${'Machine ' + host}>
+        <button type="button" class="phone-group-heading phone-machine-heading" aria-expanded=${localOpen} disabled=${filtering}
+          onClick=${() => setLocalClosed(c => !c)}>
+          <span class="phone-group-name"><span aria-hidden="true">${localOpen ? '▾' : '▸'}</span> ${host}</span>
+          <span class="phone-group-counts">
+            <span>${filtering ? matching.length : sessions.length}</span>
+            ${localNeeds > 0 && html`<span class="phone-group-attention">${localNeeds} need you</span>`}
+          </span>
+        </button>
+        ${localOpen && shownGroups.map(g => {
+          const open = filtering || isGroupOpen(expanded, g.path)
+          const needs = attentionCount(sessions, g.path)
+          const base = g.depth + 1
+          const rows = (byGroup[g.path] || []).filter(s => !filtering || matches(s))
+          return html`<section key=${g.path} class="phone-group" data-group-path=${g.path} style=${{ '--group-depth': g.depth }}>
+            <button type="button" class="phone-group-heading" aria-expanded=${open} disabled=${filtering} onClick=${() => toggleGroupOpen(g.path)}>
+              <span class="phone-group-name"><span aria-hidden="true">${open ? '▾' : '▸'}</span> ${g.name}</span>
+              <span class="phone-group-counts">
+                <span>${g.sessionCount}</span>
+                ${needs > 0 && html`<span class="phone-group-attention">${needs} need you</span>`}
+              </span>
+            </button>
+            ${open && rows.map(s => {
+              const depth = !filtering && Number.isInteger(s.level) && s.level >= base ? s.level - base : 0
+              return html`<${SessionRow} key=${s.id} session=${s} depth=${depth} nested=${depth > 0} onOpen=${() => onOpen(s.id)}/>`
+            })}
+          </section>`
+        })}
+      </section>`}
       ${remoteError && html`<p class="phone-remote-error" role="alert">Remote sessions: ${remoteError}</p>`}
       ${remotes.map(remote => html`<${RemoteSection} key=${'remote:' + remote.name} remote=${remote}
         open=${!remoteClosed[remote.name]} filtering=${filtering} matches=${remoteMatches(remote)} onOpen=${onOpen}

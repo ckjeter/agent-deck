@@ -20,6 +20,76 @@ function appendChanges(previous, data) {
   return [...byId.values()]
 }
 
+// A row's time for the swipe-left reveal: the clock time, plus the date when
+// the row is not from today. '' when the row has no usable ts.
+export function rowTimeLabel(ts, now = new Date()) {
+  const at = ts ? new Date(ts) : null
+  if (!at || !(at.getTime() > 0)) return ''
+  const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate()
+  if (sameDay) return time
+  const date = at.getFullYear() === now.getFullYear()
+    ? `${at.getMonth() + 1}/${at.getDate()}`
+    : `${at.getFullYear()}/${at.getMonth() + 1}/${at.getDate()}`
+  return date + ' ' + time
+}
+
+export const TIME_PULL_MAX = 84
+
+// Dragging the chat left pulls every row aside and shows its time at the
+// right edge, and letting go slides it back. A drag that starts on something
+// that scrolls sideways itself (a code block, a table) is left to it.
+function useTimePull(list) {
+  useEffect(() => {
+    const el = list.current
+    if (!el) return
+    let start = null
+    let pulling = false
+    const scrollsSideways = target => {
+      for (let n = target; n && n !== el; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowX)) return true
+      }
+      return false
+    }
+    const set = px => el.style.setProperty('--chat-pull', px + 'px')
+    const onStart = e => {
+      const t = e.touches[0]
+      start = e.touches.length === 1 && !scrollsSideways(e.target) ? { x: t.clientX, y: t.clientY } : null
+      pulling = false
+    }
+    const onMove = e => {
+      if (!start) return
+      const t = e.touches[0]
+      const dx = start.x - t.clientX
+      const dy = Math.abs(start.y - t.clientY)
+      if (!pulling) {
+        if (dy > 12 && dy > dx) { start = null; return }
+        if (dx < 12 || dx < dy * 1.5) return
+        pulling = true
+        el.dataset.pulling = 'true'
+      }
+      set(Math.max(0, Math.min(TIME_PULL_MAX, dx - 12)))
+    }
+    const onEnd = () => {
+      start = null
+      if (!pulling) return
+      pulling = false
+      delete el.dataset.pulling
+      set(0)
+    }
+    el.addEventListener('touchstart', onStart, { passive: true })
+    el.addEventListener('touchmove', onMove, { passive: true })
+    el.addEventListener('touchend', onEnd)
+    el.addEventListener('touchcancel', onEnd)
+    return () => {
+      el.removeEventListener('touchstart', onStart)
+      el.removeEventListener('touchmove', onMove)
+      el.removeEventListener('touchend', onEnd)
+      el.removeEventListener('touchcancel', onEnd)
+    }
+  }, [list])
+}
+
 function Bubble({ row }) {
   if (row.type === 'assistant') return html`<div class="cc-md">${renderMarkdown(row.body || '')}</div>`
   if (row.type === 'user') return html`<div class="chat-user">${row.body}</div>`
@@ -318,6 +388,8 @@ export function SessionChat({ sessionId, remoteName, active }) {
     }
   }, [active, visible, path, notice])
 
+  useTimePull(list)
+
   // Once the timeline owns a send, retire it even if a later tail omits it.
   useLayoutEffect(() => {
     if (!sends.length || !rows.length) return
@@ -329,7 +401,13 @@ export function SessionChat({ sessionId, remoteName, active }) {
   return html`<section ref=${list} class="session-chat" aria-label="Chat history">
     ${notice && html`<p role="status">${notice}</p>`}
     ${!notice && waiting && !rows.length && !sends.length && html`<p role="status">No messages yet.</p>`}
-    ${chatRows(rows).map(row => html`<${Bubble} key=${row.id} row=${row}/>`)}
+    ${chatRows(rows).map(row => {
+      const time = rowTimeLabel(row.ts)
+      return html`<div key=${row.id} class="chat-row" title=${time || undefined}>
+        <${Bubble} row=${row}/>
+        ${time && html`<time class="chat-time" datetime=${row.ts} aria-hidden="true">${time}</time>`}
+      </div>`
+    })}
     ${sends.map(send => html`<div key=${'send-' + send.send_id} class="chat-send" data-state=${send.state}>
       <div class="chat-user">${send.message}</div>
       <p class="chat-send-status">${sendLabel(send)}</p>

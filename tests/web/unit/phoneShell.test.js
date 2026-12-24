@@ -11,7 +11,7 @@ import { sessionsSignal, sessionsLoadedSignal, selectedIdSignal, selectSession, 
 import { groupExpandedSignal } from '../../../internal/web/static/app/uiState.js'
 import { phoneDesktopSignal } from '../../../internal/web/static/app/phoneLayout.js'
 import { addToast, toastsSignal } from '../../../internal/web/static/app/toasts.js'
-import { parseRemoteSessionKey } from '../../../internal/web/static/app/phoneList.js'
+import { parseRemoteSessionKey, searchMatches, timeMatches, nextTimeFilter } from '../../../internal/web/static/app/phoneList.js'
 
 const terminal = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }))
 const chat = vi.hoisted(() => ({ mounts: 0 }))
@@ -287,7 +287,8 @@ it('lists remote sessions below the local groups with offline and stale remotes'
   remotes.body = fleet()
   mount()
   const gpu = await screen.findByRole('region', { name: 'Remote gpu' })
-  expect(within(gpu).getByRole('button', { name: /^train/ })).toHaveTextContent('claude · ml')
+  expect(within(gpu).getByRole('button', { name: /^train/ })).toHaveTextContent('claude')
+  expect(within(gpu).getByText('ml')).toHaveClass('phone-remote-group')
   expect(within(gpu).getByRole('button', { name: /^eval/ })).toHaveTextContent('Waiting for you')
   expect(within(gpu).queryByText('old')).toBeNull()
   expect(within(gpu).getByText('1 need you')).toBeInTheDocument()
@@ -532,4 +533,55 @@ it('offers no restart for a live session or with mutations off', () => {
   selectSession('Crashed')
   mount()
   expect(screen.queryByRole('button', { name: 'Restart' })).toBeNull()
+})
+
+it('puts local sessions under one machine heading that folds', () => {
+  mount()
+  const local = container.querySelector('[data-machine="local"]')
+  expect(local.querySelector('[data-group-path="work"]')).not.toBeNull()
+  const heading = local.querySelector('.phone-machine-heading')
+  expect(heading).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(heading)
+  expect(container.querySelector('[data-group-path="work"]')).toBeNull()
+  expect(heading).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('cycles the time filter like the TUI star key and hides older sessions, local and remote', async () => {
+  const now = Date.now()
+  const ago = days => new Date(now - days * 86400000).toISOString()
+  sessionsSignal.value = [
+    group('work', 2),
+    session('Fresh', 'work', { lastActivityAt: ago(0.01) }),
+    session('Stale', 'work', { lastActivityAt: ago(5) }),
+  ]
+  remotes.body = { remotes: [{ name: 'ally', online: true, sessions: [
+    { id: 'r1', title: 'recent-remote', tool: 'claude', status: 'idle', last_activity_at: ago(1) },
+    { id: 'r2', title: 'old-remote', tool: 'claude', status: 'idle', last_activity_at: ago(40) },
+  ] }] }
+  mount()
+  await screen.findByRole('button', { name: /^old-remote/ })
+  const star = container.querySelector('.phone-time-filter')
+  expect(star).toHaveTextContent('All time')
+  fireEvent.click(star)
+  fireEvent.click(star)
+  expect(star).toHaveTextContent('3 days')
+  expect(screen.queryByRole('button', { name: /^Stale/ })).toBeNull()
+  expect(screen.getByRole('button', { name: /^Fresh/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^recent-remote/ })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^old-remote/ })).toBeNull()
+  expect(localStorage.getItem('agentdeck.phone.timeFilter')).toBe('3d')
+  expect(nextTimeFilter('30d')).toBe('all')
+})
+
+it('search matches path, tool, id, latest prompt and machine, every word in any order', () => {
+  const s = { id: 'abc123', title: 'leader', group: 'ops', tool: 'codex', path: '/home/k/trip-board',
+    raw: { latestPrompt: 'Fix the Billing export' } }
+  expect(searchMatches(s, 'trip-board')).toBe(true)
+  expect(searchMatches(s, 'billing')).toBe(true)
+  expect(searchMatches(s, 'codex leader')).toBe(true)
+  expect(searchMatches(s, 'abc1')).toBe(true)
+  expect(searchMatches(s, 'ally leader', 'ally')).toBe(true)
+  expect(searchMatches(s, 'leader nope')).toBe(false)
+  expect(timeMatches({ raw: {} }, '3d')).toBe(true)
+  expect(timeMatches({ last_activity_at: '0001-01-01T00:00:00Z', created_at: new Date().toISOString() }, 'today')).toBe(true)
 })
